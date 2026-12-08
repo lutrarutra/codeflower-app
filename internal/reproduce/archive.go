@@ -6,10 +6,10 @@ package reproduce
 
 import (
 	"archive/tar"
-	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -64,12 +64,15 @@ type Snapshot struct {
 
 // DataFile is an input listed in data/manifest.tsv: downloaded from URL, or
 // bundled in the archive at Path when URL is empty (or packed anyway with
-// pack --bundle-data).
+// pack --bundle-data). A manual input is one only a person can download (a bot
+// check, a sign-in, an access agreement): Manual says how, URL is the page to
+// get it from, and the person gives the file with --data.
 type DataFile struct {
 	Path   string
 	URL    string
 	SHA256 string
 	Size   int64
+	Manual string
 }
 
 // ReadManifest reads a pipeline folder's manifest.
@@ -98,13 +101,17 @@ func ReadData(pipeline string) ([]DataFile, error) {
 		return nil, err
 	}
 	defer file.Close()
+	// codeflower-repro writes it with Python's csv module: a field with a quote in it is quoted.
+	reader := csv.NewReader(file)
+	reader.Comma, reader.FieldsPerRecord, reader.LazyQuotes = '\t', -1, true
+	records, err := reader.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("data/manifest.tsv: %w", err)
+	}
 	var files []DataFile
-	scanner := bufio.NewScanner(file)
-	var columns map[string]int
-	for scanner.Scan() {
-		fields := strings.Split(strings.TrimRight(scanner.Text(), "\r"), "\t")
-		if columns == nil {
-			columns = map[string]int{}
+	columns := map[string]int{}
+	for row, fields := range records {
+		if row == 0 {
 			for i, name := range fields {
 				columns[strings.TrimSpace(name)] = i
 			}
@@ -116,7 +123,7 @@ func ReadData(pipeline string) ([]DataFile, error) {
 			}
 			return ""
 		}
-		entry := DataFile{Path: get("path"), URL: get("url"), SHA256: strings.ToLower(get("sha256"))}
+		entry := DataFile{Path: get("path"), URL: get("url"), SHA256: strings.ToLower(get("sha256")), Manual: get("manual")}
 		entry.Size, _ = strconv.ParseInt(get("size"), 10, 64)
 		if entry.Path == "" {
 			continue
@@ -129,7 +136,7 @@ func ReadData(pipeline string) ([]DataFile, error) {
 		}
 		files = append(files, entry)
 	}
-	return files, scanner.Err()
+	return files, nil
 }
 
 func checkDataPath(name string) error {
@@ -288,7 +295,7 @@ func ToDownload(pipeline string, files []DataFile) ([]DataFile, error) {
 		if info, err := os.Stat(filepath.Join(pipeline, filepath.FromSlash(entry.Path))); err == nil && info.Mode().IsRegular() {
 			continue
 		}
-		if entry.URL == "" {
+		if entry.URL == "" && entry.Manual == "" {
 			return nil, fmt.Errorf("%s is listed as bundled, but the archive does not hold it", entry.Path)
 		}
 		needed = append(needed, entry)
@@ -296,11 +303,48 @@ func ToDownload(pipeline string, files []DataFile) ([]DataFile, error) {
 	return needed, nil
 }
 
+// MissingManualError lists the manual inputs that were not given: what a
+// person has to download, and how.
+type MissingManualError struct {
+	Files []DataFile
+}
+
+func (e *MissingManualError) Error() string {
+	var b strings.Builder
+	b.WriteString("inputs only a person can download are missing: get each one as it says, put them in one folder " +
+		"and give it with --data FOLDER")
+	for _, entry := range e.Files {
+		fmt.Fprintf(&b, "\n  %s", entry.Path)
+		if entry.URL != "" {
+			fmt.Fprintf(&b, " (%s)", entry.URL)
+		}
+		fmt.Fprintf(&b, ": %s [sha256 %s]", entry.Manual, entry.SHA256)
+	}
+	return b.String()
+}
+
+// manualFile is where a person put a manual input in folder: at its path
+// (data/raw/x.csv), at its path without data/, or by its name alone.
+func manualFile(folder string, entry DataFile) string {
+	if folder == "" {
+		return ""
+	}
+	for _, candidate := range []string{entry.Path, strings.TrimPrefix(entry.Path, "data/"), path.Base(entry.Path)} {
+		file := filepath.Join(folder, filepath.FromSlash(candidate))
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+			return file
+		}
+	}
+	return ""
+}
+
 // FetchData makes sure each input is in the cache (cache/files/<sha256>),
 // downloading and checking what is missing, and lays them out at their paths
 // in a new folder under cache/trees, which it returns: hard links, or copies
-// where links do not work. Remove the folder when done.
-func FetchData(ctx context.Context, files []DataFile, cache string, out io.Writer) (string, error) {
+// where links do not work. Remove the folder when done. Manual inputs come
+// from the folder manual (--data), checked the same way; the ones missing
+// there are listed in a *MissingManualError.
+func FetchData(ctx context.Context, files []DataFile, cache, manual string, out io.Writer) (string, error) {
 	if out == nil {
 		out = io.Discard
 	}
@@ -308,9 +352,28 @@ func FetchData(ctx context.Context, files []DataFile, cache string, out io.Write
 	if err := os.MkdirAll(store, 0o755); err != nil {
 		return "", err
 	}
+	var missing []DataFile
 	for _, entry := range files {
 		cached := filepath.Join(store, entry.SHA256)
 		if sum, err := FileSHA256(cached); err == nil && sum == entry.SHA256 {
+			continue
+		}
+		if entry.Manual != "" {
+			given := manualFile(manual, entry)
+			if given == "" {
+				missing = append(missing, entry)
+				continue
+			}
+			if sum, err := FileSHA256(given); err != nil {
+				return "", err
+			} else if sum != entry.SHA256 {
+				return "", fmt.Errorf("%s is not the file %s names: its sha256 is %s, the archive expects %s",
+					given, entry.Path, sum, entry.SHA256)
+			}
+			fmt.Fprintf(out, "Using %s for %s.\n", given, entry.Path)
+			if err := copyFile(given, cached); err != nil {
+				return "", err
+			}
 			continue
 		}
 		if entry.URL == "" {
@@ -326,6 +389,9 @@ func FetchData(ctx context.Context, files []DataFile, cache string, out io.Write
 			return "", fmt.Errorf("%s from %s has sha256 %s, but the archive expects %s: the file there changed",
 				entry.Path, entry.URL, sum, entry.SHA256)
 		}
+	}
+	if len(missing) > 0 {
+		return "", &MissingManualError{Files: missing}
 	}
 	trees := filepath.Join(cache, "trees")
 	if err := os.MkdirAll(trees, 0o755); err != nil {

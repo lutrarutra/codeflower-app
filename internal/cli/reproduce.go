@@ -35,6 +35,7 @@ type reproduceOptions struct {
 	image     string
 	snapshot  string
 	cache     string
+	data      string
 	cores     int
 	cpus      int
 	memory    string
@@ -61,7 +62,9 @@ throwaway project, it:
 
   1. downloads the archive's input data and checks each file's sha256 (on this
      computer, into a temporary folder, or kept in --cache), and checks the
-     archive (no network);
+     archive (no network). An input that only a person can download (behind a
+     bot check, a sign-in or an access agreement) is one you get yourself, as
+     the archive says, and give with --data FOLDER; its sha256 is checked too;
   2. restores the software environment from the archive's lockfiles: only the
      package indexes (PyPI, conda, CRAN, Bioconductor, GitHub) are reachable
      where the engine can restrict the network (Linux, Apptainer); on macOS and
@@ -88,7 +91,8 @@ pipeline failed, 130 stopped (Ctrl-C).`,
 		Example: `  codeflower reproduce smith2026.tar.gz --output ~/repro/smith2026
   codeflower reproduce https://zenodo.org/records/123/files/smith2026.tar.gz -o repro
   codeflower reproduce smith2026.tar.gz --snapshot smith2026-env-amd64.tar.gz -o repro
-  codeflower reproduce smith2026.tar.gz --validate -o check`,
+  codeflower reproduce smith2026.tar.gz --validate -o check
+  codeflower reproduce smith2026.tar.gz --data ~/Downloads/smith2026 -o repro`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
 			if options.output == "" {
@@ -133,6 +137,8 @@ pipeline failed, 130 stopped (Ctrl-C).`,
 		"restore the environment from this snapshot (NAME-env-ARCH.tar.gz, packed with the archive) instead of the lockfiles")
 	command.Flags().StringVar(&options.cache, "cache", "",
 		"folder to keep downloaded archives and data in for later runs (default: a temporary folder, removed afterwards)")
+	command.Flags().StringVar(&options.data, "data", "",
+		"folder with the inputs only a person can download, at their paths in the archive or by name (the run lists them when they are missing)")
 	command.Flags().IntVar(&options.cores, "cores", 0, "cores the pipeline may use (default: the archive's)")
 	command.Flags().IntVar(&options.cpus, "cpus", 0, "CPUs the sandbox may use (Docker and Podman)")
 	command.Flags().StringVar(&options.memory, "memory", "", "memory the sandbox may use, e.g. 16g (Docker and Podman)")
@@ -265,7 +271,13 @@ func runReproduce(ctx context.Context, source string, options reproduceOptions, 
 		}
 	}
 	if len(data) > 0 {
-		if dataDir, err = reproduce.FetchData(ctx, data, cache, stderr); err != nil {
+		manual := options.data
+		if manual != "" {
+			if manual, err = filepath.Abs(manual); err != nil {
+				return 0, err
+			}
+		}
+		if dataDir, err = reproduce.FetchData(ctx, data, cache, manual, stderr); err != nil {
 			return reproduceInvalid, err
 		}
 		defer os.RemoveAll(dataDir)
