@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	fyne.io/systray v1.12.2
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/docker/go-connections v0.8.2
 	github.com/docker/go-units v0.5.0
