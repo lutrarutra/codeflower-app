@@ -21,6 +21,9 @@
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN"
   ],
+  "keyProxy": {
+    "upstream": "https://api.anthropic.com"
+  },
   "providerHosts": [
     "api.anthropic.com",
     "claude.ai",

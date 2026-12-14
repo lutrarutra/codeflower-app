@@ -292,6 +292,8 @@ type preparedSandbox struct {
 	isolation *sandbox.Isolation
 	// apiKeys are the agents' keys from the config, by agent.
 	apiKeys map[string]string
+	// keysInSandbox are the agents whose key the config puts into the sandbox.
+	keysInSandbox map[string]bool
 	// images is the image model from the config, if any.
 	images *config.ImageGeneration
 	// mcpServers are the config's MCP servers.
@@ -422,15 +424,7 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 		}
 		fmt.Fprintf(os.Stderr, "  %-20s %s (%s%s)\n", bind.Target, bind.Source, mode, origin)
 	}
-	var keyed []string
-	for _, agent := range agentsRun {
-		if apiKeys[agent] != "" {
-			keyed = append(keyed, sandbox.AgentLabel(agent))
-		}
-	}
-	if len(keyed) > 0 {
-		fmt.Fprintf(os.Stderr, "  api key  from the config, for %s\n", strings.Join(keyed, ", "))
-	}
+	// Where each agent's key from the config goes, the worker says.
 	if images != nil {
 		fmt.Fprintf(os.Stderr, "  images   %s, from the config, for generating icons\n", images.Provider)
 	}
@@ -462,7 +456,7 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 	if !options.engineArgs.IsZero() {
 		fmt.Fprintf(os.Stderr, "  engine   %s\n", options.engineArgs)
 	}
-	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys,
+	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: options.userConfig.KeysInSandbox(),
 		images: images, mcpServers: mcpServers, plugins: plugins, resources: options.resources,
 		variables: options.envValues, engineArgs: options.engineArgs, jobs: jobSettings}, nil
 }
@@ -489,22 +483,23 @@ func withIcons(binds []sandbox.Bind, folder string) ([]sandbox.Bind, error) {
 // task, a terminal UI or a fetch run, or the agent of a run's prompt.
 func (p preparedSandbox) worker(agent string) sandbox.Worker {
 	return sandbox.Worker{
-		Agent:      agent,
-		Engine:     p.engine,
-		Image:      p.image,
-		State:      p.state,
-		Env:        p.env,
-		Workspace:  p.workspace,
-		Binds:      p.binds,
-		Isolation:  p.isolation,
-		APIKeys:    p.apiKeys,
-		Images:     p.images,
-		MCPServers: p.mcpServers,
-		Plugins:    p.plugins,
-		Resources:  p.resources,
-		Variables:  p.variables,
-		EngineArgs: p.engineArgs,
-		Jobs:       p.jobs,
+		Agent:             agent,
+		Engine:            p.engine,
+		Image:             p.image,
+		State:             p.state,
+		Env:               p.env,
+		Workspace:         p.workspace,
+		Binds:             p.binds,
+		Isolation:         p.isolation,
+		APIKeys:           p.apiKeys,
+		KeepKeysInSandbox: p.keysInSandbox,
+		Images:            p.images,
+		MCPServers:        p.mcpServers,
+		Plugins:           p.plugins,
+		Resources:         p.resources,
+		Variables:         p.variables,
+		EngineArgs:        p.engineArgs,
+		Jobs:              p.jobs,
 	}
 }
 

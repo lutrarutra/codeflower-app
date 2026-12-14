@@ -12,7 +12,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"codeflower-app/internal/agents"
@@ -107,9 +109,14 @@ type Worker struct {
 	// Isolation, when set, cuts the sandbox off the network except for what
 	// the app's proxy allows.
 	Isolation *Isolation
-	// APIKeys, by agent, are given to the bridge in the environment (never in
-	// the command line); it stores each in its agent's own files.
+	// APIKeys, by agent, stay with the app where the agent's provider allows
+	// (keyproxy.go): the bridge gets a placeholder. Others are given to the
+	// bridge in the environment (never in the command line), which stores each
+	// in its agent's own files.
 	APIKeys map[string]string
+	// KeepKeysInSandbox are the agents whose key goes into the sandbox even
+	// where the key proxy could keep it (the config's key_proxy: false).
+	KeepKeysInSandbox map[string]bool
 	// Images, when set, lets codeflower-sketch generate icons: the key is
 	// given in a private file for the worker's lifetime.
 	Images *config.ImageGeneration
@@ -313,6 +320,34 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 		port = gate.Port()
 	}
 
+	// The agents' API keys stay with the app (keyproxy.go).
+	keyRoutes, err := w.keyProxyRoutes(ctx)
+	if err != nil {
+		return 1, err
+	}
+	var keyListen map[string]string
+	var keyDirectory string
+	if len(keyRoutes) > 0 {
+		directory, owned := netDirectory, ""
+		if directory == "" && (w.Engine.Name == EngineApptainer || runtime.GOOS == "linux") {
+			if directory, err = newNetDirectory(instanceID); err != nil {
+				return 1, err
+			}
+			owned, keyDirectory = directory, directory
+		}
+		listener, listen, err := keyProxyListener(w.Engine.Name, directory)
+		if err != nil {
+			if owned != "" {
+				os.RemoveAll(owned)
+			}
+			return 1, err
+		}
+		proxy := startKeyProxy(listener, keyRoutes, owned, func(message string) { fmt.Fprintln(w.Stderr, message) })
+		defer proxy.Close()
+		keyListen = listen
+	}
+	w.printKeys(keyRoutes)
+
 	token := w.Token
 	if token == "" {
 		token = NewToken()
@@ -341,8 +376,11 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	if release := ImageRelease(ctx, w.Engine, w.Image); release != "" {
 		values["CODEFLOWER_IMAGE_VERSION"] = release
 	}
-	if keys := w.apiKeys(); len(keys) > 0 {
+	if keys := w.apiKeys(keyRoutes); len(keys) > 0 {
 		values[APIKeysVariable] = keys
+	}
+	if len(keyRoutes) > 0 {
+		keyProxyEnvironment(values, keyRoutes, keyListen)
 	}
 	if len(w.MCPServers) > 0 {
 		values[MCPServersVariable] = MCPServersJSON(w.MCPServers)
@@ -481,7 +519,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	}
 
 	w.Binds = append(slices.Clip(w.Binds), claude...)
-	code, err := w.runEngine(running, instanceID, values, port, netDirectory, resources)
+	code, err := w.runEngine(running, instanceID, values, port, netDirectory, keyDirectory, resources)
 	// Only causes the worker set itself are errors: the caller's interrupt or
 	// deadline (whose cause names the signal) is a normal way to stop.
 	if cause := context.Cause(running); err == nil && cause != nil && ctx.Err() == nil && !errors.Is(cause, context.Canceled) {
@@ -507,11 +545,14 @@ func (w Worker) oneAgent() string {
 	return ""
 }
 
-// apiKeys is APIKeysVariable's value: the keys of the agents the sandbox runs.
-func (w Worker) apiKeys() string {
+// apiKeys is APIKeysVariable's value: the keys of the agents the sandbox
+// runs, or the placeholders of those whose keys the key proxy keeps.
+func (w Worker) apiKeys(routes map[string]keyRoute) string {
 	keys := map[string]string{}
 	for _, agent := range w.agentsRun() {
-		if key := w.APIKeys[agent]; key != "" {
+		if route, ok := routes[agent]; ok {
+			keys[agent] = route.placeholder
+		} else if key := w.APIKeys[agent]; key != "" {
 			keys[agent] = key
 		}
 	}
@@ -520,6 +561,47 @@ func (w Worker) apiKeys() string {
 	}
 	data, _ := json.Marshal(keys)
 	return string(data)
+}
+
+// keyProxyRoutes are the agents whose keys the key proxy keeps: none with an
+// image whose bridge does not know it, which would store the placeholder.
+func (w Worker) keyProxyRoutes(ctx context.Context) (map[string]keyRoute, error) {
+	if w.PluginsFetch {
+		return nil, nil
+	}
+	routes, err := keyProxyRoutes(w.agentsRun(), w.APIKeys, w.KeepKeysInSandbox)
+	if err != nil || len(routes) == 0 {
+		return routes, err
+	}
+	if labels, err := imageLabels(ctx, w.Engine, w.Image); err != nil || labels[KeyProxyLabel] != "1" {
+		return nil, nil
+	}
+	return routes, nil
+}
+
+// printKeys says, for each agent with a key from the config, where its key is.
+func (w Worker) printKeys(routes map[string]keyRoute) {
+	var kept, stored []string
+	for _, agent := range w.agentsRun() {
+		key := w.APIKeys[agent]
+		switch {
+		case key == "" || w.PluginsFetch:
+		case routes[agent].key != "":
+			kept = append(kept, AgentLabel(agent))
+		default:
+			why := "the agent can read it"
+			if IsSubscriptionToken(agent, key) {
+				why = "a subscription token, which the agent can read"
+			}
+			stored = append(stored, fmt.Sprintf("%s (%s)", AgentLabel(agent), why))
+		}
+	}
+	if len(kept) > 0 {
+		fmt.Fprintf(w.Stderr, "  api key  from the config, kept outside the sandbox, for %s\n", strings.Join(kept, ", "))
+	}
+	if len(stored) > 0 {
+		fmt.Fprintf(w.Stderr, "  api key  from the config, stored in the project, for %s\n", strings.Join(stored, ", "))
+	}
 }
 
 // pluginsRun are the config's plugins of the agents the sandbox runs.
@@ -575,7 +657,7 @@ func writeImageKey(state, instanceID, key string) (string, error) {
 
 // Apptainer runs in the job's own limits, so only Docker and Podman, whose
 // containers the daemon or podman start outside them, are limited here.
-func (w Worker) runEngine(ctx context.Context, instanceID string, values map[string]string, port int, netDirectory string, resources Resources) (int, error) {
+func (w Worker) runEngine(ctx context.Context, instanceID string, values map[string]string, port int, netDirectory, keyDirectory string, resources Resources) (int, error) {
 	name := "codeflower-" + instanceID[:8]
 	binds := append(ProjectBinds(w.Env, w.Workspace, w.State), w.Binds...)
 	engineArgs := w.EngineArgs.forRun(w.Engine.Name, netDirectory == "", w.Stderr)
@@ -592,7 +674,7 @@ func (w Worker) runEngine(ctx context.Context, instanceID string, values map[str
 	case EngineDocker:
 		return RunDocker(ctx, DockerRun{
 			Name: name, Image: w.Image, State: w.State, Binds: binds, Env: values,
-			Port: port, InspectPort: w.InspectPort, NetDirectory: netDirectory, CPUs: resources.CPUs, Memory: resources.Memory, Stdin: w.Stdin, Stdout: w.Stdout, Stderr: w.Stderr,
+			Port: port, InspectPort: w.InspectPort, NetDirectory: netDirectory, KeyDirectory: keyDirectory, CPUs: resources.CPUs, Memory: resources.Memory, Stdin: w.Stdin, Stdout: w.Stdout, Stderr: w.Stderr,
 			TTY: w.TUI != "", Seccomp: seccomp, Kill: w.Kill, EngineArgs: engineArgs,
 		})
 	case EnginePodman:
@@ -606,7 +688,7 @@ func (w Worker) runEngine(ctx context.Context, instanceID string, values map[str
 		}
 		return RunPodman(ctx, w.Engine.Executable, PodmanRun{
 			Name: name, Image: w.Image, State: w.State, Binds: binds, Env: values,
-			Port: port, NetDirectory: netDirectory, CPUs: resources.CPUs, Memory: resources.Memory, Stdin: w.Stdin, Stdout: w.Stdout, Stderr: w.Stderr,
+			Port: port, NetDirectory: netDirectory, KeyDirectory: keyDirectory, CPUs: resources.CPUs, Memory: resources.Memory, Stdin: w.Stdin, Stdout: w.Stdout, Stderr: w.Stderr,
 			TTY: w.TUI != "", SeccompFile: seccompFile, Kill: w.Kill, EngineArgs: engineArgs, OwnProcessGroup: w.OwnSignals,
 		})
 	case EngineApptainer:
@@ -616,7 +698,7 @@ func (w Worker) runEngine(ctx context.Context, instanceID string, values map[str
 		}
 		defer os.RemoveAll(scratch)
 		args, err := ApptainerCommandWith(ApptainerOptions{Executable: w.Engine.Executable, Image: w.Image, State: w.State,
-			Scratch: scratch, Binds: binds, NetDirectory: netDirectory, GPUs: engineArgs.GPUs != ""})
+			Scratch: scratch, Binds: binds, NetDirectory: netDirectory, KeyDirectory: keyDirectory, GPUs: engineArgs.GPUs != ""})
 		if err != nil {
 			return 1, err
 		}

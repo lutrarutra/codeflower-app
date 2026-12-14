@@ -44,6 +44,16 @@ type Descriptor struct {
 	Plugins Plugins `json:"plugins"`
 	// Container is what the agent needs of a Docker or Podman container.
 	Container Container `json:"container"`
+	// KeyProxy says where the app's key proxy sends the agent's requests,
+	// adding the config's API key the sandbox does not get. No upstream: the
+	// agent's key goes into the sandbox.
+	KeyProxy KeyProxy `json:"keyProxy"`
+}
+
+// KeyProxy is an agent's provider behind the app's key proxy.
+type KeyProxy struct {
+	// Upstream is the provider's https origin, the proxy's only destination.
+	Upstream string `json:"upstream"`
 }
 
 // Container is a descriptor's container block.

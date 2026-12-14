@@ -30,6 +30,9 @@ type ApptainerOptions struct {
 	Binds                             []Bind
 	NetDirectory                      string
 	NoNetwork                         bool
+	// KeyDirectory, when set, is the key proxy's folder of a sandbox with an
+	// open network, bound where NetDirectory would be.
+	KeyDirectory string
 	// GPUs gives the sandbox the host's NVIDIA GPUs (--nv).
 	GPUs bool
 	// Command replaces Entrypoint: the program and its arguments.
@@ -55,6 +58,8 @@ func ApptainerCommandWith(o ApptainerOptions) ([]string, error) {
 		args = append(args, "--net", "--network", "none")
 	} else if netDirectory != "" {
 		args = append(args, "--net", "--network", "none", "--bind", netDirectory+":"+ContainerNet)
+	} else if o.KeyDirectory != "" {
+		args = append(args, "--bind", o.KeyDirectory+":"+ContainerNet)
 	}
 	for _, bind := range binds {
 		args = append(args, "--bind", bind.Spec())

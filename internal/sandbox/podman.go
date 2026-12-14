@@ -41,6 +41,9 @@ type PodmanRun struct {
 	NetDirectory string
 	// NoNetwork gives the container no network and no sockets (codeflower reproduce).
 	NoNetwork bool
+	// KeyDirectory, when set, is the key proxy's folder of a sandbox with an
+	// open network, mounted where NetDirectory would be.
+	KeyDirectory string
 	// Entrypoint, when set, replaces the image's entrypoint: the program and its arguments.
 	Entrypoint []string
 	// CPUs and Memory (bytes) limit the container when set.
@@ -114,9 +117,14 @@ func PodmanArgs(executable string, run PodmanRun) ([]string, error) {
 	} else if run.NetDirectory != "" {
 		args = append(args, "--network", "none",
 			"--mount", "type=bind,source="+run.NetDirectory+",target="+ContainerNet)
-	} else if run.Port > 0 {
-		port := strconv.Itoa(run.Port)
-		args = append(args, "--publish", "127.0.0.1:"+port+":"+port)
+	} else {
+		if run.KeyDirectory != "" {
+			args = append(args, "--mount", "type=bind,source="+run.KeyDirectory+",target="+ContainerNet)
+		}
+		if run.Port > 0 {
+			port := strconv.Itoa(run.Port)
+			args = append(args, "--publish", "127.0.0.1:"+port+":"+port)
+		}
 	}
 	if run.CPUs > 0 {
 		args = append(args, "--cpus", strconv.Itoa(run.CPUs))

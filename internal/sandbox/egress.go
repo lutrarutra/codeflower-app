@@ -127,18 +127,24 @@ func removeStaleNetDirectories(base string) {
 		}
 		ours := len(contents) > 0
 		for _, item := range contents {
-			if item.Name() != bridgeSocket && item.Name() != egressSocket {
+			if item.Name() != bridgeSocket && item.Name() != egressSocket && item.Name() != keySocket {
 				ours = false
 			}
 		}
 		if !ours {
 			continue
 		}
-		if conn, err := net.DialTimeout("unix", filepath.Join(directory, egressSocket), time.Second); err == nil {
-			conn.Close()
-			continue
+		// A sandbox with an open network has only the key proxy's socket.
+		alive := false
+		for _, socket := range []string{egressSocket, keySocket} {
+			if conn, err := net.DialTimeout("unix", filepath.Join(directory, socket), time.Second); err == nil {
+				conn.Close()
+				alive = true
+			}
 		}
-		_ = os.RemoveAll(directory)
+		if !alive {
+			_ = os.RemoveAll(directory)
+		}
 	}
 }
 

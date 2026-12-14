@@ -609,7 +609,7 @@ func (s *Server) startWorker(w http.ResponseWriter, r *http.Request) {
 	run := sandbox.Worker{
 		Token:  sandbox.NewToken(),
 		Engine: engine, Image: image, State: state, Env: env, Workspace: workspace, Binds: binds,
-		Isolation: isolation, APIKeys: apiKeys, Images: images, MCPServers: loaded.MCPServers(),
+		Isolation: isolation, APIKeys: apiKeys, KeepKeysInSandbox: loaded.KeysInSandbox(), Images: images, MCPServers: loaded.MCPServers(),
 		Plugins: loaded.AllPlugins(), Jobs: jobSettings,
 	}
 	item := &worker{

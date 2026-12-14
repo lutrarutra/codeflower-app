@@ -55,6 +55,11 @@ type Agent struct {
 	APIKeyEnv string `yaml:"api_key_env"`
 	// APIKeyFile: a file on this computer that holds the agent's API key.
 	APIKeyFile string `yaml:"api_key_file"`
+	// KeyProxy: false puts the API key into the sandbox, in the agent's files
+	// in the project, where the agent can read it. By default the app keeps it
+	// and adds it to the agent's requests (Claude Code and Codex; a Claude
+	// subscription token always goes into the sandbox).
+	KeyProxy *bool `yaml:"key_proxy"`
 }
 
 // Icons configures the icon gallery.
@@ -330,6 +335,21 @@ func (c *Config) APIKeys() (map[string]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// KeysInSandbox are the agents whose API key the config puts into the
+// sandbox (key_proxy: false), by agent.
+func (c *Config) KeysInSandbox() map[string]bool {
+	keep := map[string]bool{}
+	if c == nil {
+		return keep
+	}
+	for agent, entry := range c.Agents {
+		if entry.KeyProxy != nil && !*entry.KeyProxy {
+			keep[agent] = true
+		}
+	}
+	return keep
 }
 
 // IconsFolder is the icon gallery's folder on this computer, or "" when the

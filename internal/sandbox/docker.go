@@ -38,6 +38,9 @@ type DockerRun struct {
 	NetDirectory string
 	// NoNetwork gives the container no network and no sockets (codeflower reproduce).
 	NoNetwork bool
+	// KeyDirectory, when set, is the key proxy's folder of a sandbox with an
+	// open network, mounted where NetDirectory would be.
+	KeyDirectory string
 	// Entrypoint, when set, replaces the image's entrypoint (the bridge's):
 	// the program and its arguments.
 	Entrypoint []string
@@ -126,6 +129,9 @@ func DockerConfig(run DockerRun) (*container.Config, *container.HostConfig, erro
 		host.NetworkMode = network.NetworkNone
 		host.Mounts = append(host.Mounts, mount.Mount{Type: mount.TypeBind, Source: run.NetDirectory, Target: ContainerNet})
 		return config, host, nil
+	}
+	if run.KeyDirectory != "" {
+		host.Mounts = append(host.Mounts, mount.Mount{Type: mount.TypeBind, Source: run.KeyDirectory, Target: ContainerNet})
 	}
 	config.ExposedPorts = nat.PortSet{}
 	host.PortBindings = nat.PortMap{}

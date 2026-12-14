@@ -436,6 +436,17 @@ func TestNetDirectoryIsPrivateAndStaleOnesAreRemoved(t *testing.T) {
 	unrelated := filepath.Join(base, netDirectoryPrefix+"someone")
 	os.Mkdir(unrelated, 0o700)
 	os.WriteFile(filepath.Join(unrelated, "notes.txt"), nil, 0o600)
+	// A sandbox with an open network has only the key proxy's socket.
+	staleKeys := filepath.Join(base, netDirectoryPrefix+"deadkeys")
+	os.Mkdir(staleKeys, 0o700)
+	os.WriteFile(filepath.Join(staleKeys, keySocket), nil, 0o600)
+	running := filepath.Join(base, netDirectoryPrefix+"livekeys")
+	os.Mkdir(running, 0o700)
+	listener, err := net.Listen("unix", filepath.Join(running, keySocket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
 
 	dir, err := newNetDirectory("0123456789abcdef")
 	if err != nil {
@@ -449,6 +460,12 @@ func TestNetDirectoryIsPrivateAndStaleOnesAreRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(unrelated); err != nil {
 		t.Fatal("a folder that is not ours was removed")
+	}
+	if _, err := os.Stat(staleKeys); !os.IsNotExist(err) {
+		t.Fatal("a stale key proxy folder was kept")
+	}
+	if _, err := os.Stat(running); err != nil {
+		t.Fatal("a running key proxy's folder was removed")
 	}
 }
 

@@ -23,6 +23,9 @@
   "container": {
     "userNamespaces": true
   },
+  "keyProxy": {
+    "upstream": "https://api.openai.com"
+  },
   "providerHosts": [
     "api.openai.com",
     "auth.openai.com",
