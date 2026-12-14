@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"codeflower-app/internal/agents"
+	"codeflower-app/internal/config"
 )
 
 // The key proxy keeps the agents' API keys out of the sandbox. The bridge
@@ -66,20 +67,20 @@ type keyProxy struct {
 // key from the config and a provider the proxy knows, unless the config turns
 // the proxy off for them (keep). A Claude subscription token stays in the
 // sandbox: Anthropic does not allow others to route requests with one.
-func keyProxyRoutes(agentIDs []string, keys map[string]string, keep map[string]bool) (map[string]keyRoute, error) {
+func keyProxyRoutes(agentIDs []string, keys map[string]string, keep map[string]bool, endpoints map[string]config.Endpoint) (map[string]keyRoute, error) {
 	routes := map[string]keyRoute{}
 	for _, id := range agentIDs {
 		key := keys[id]
 		if key == "" || keep[id] || IsSubscriptionToken(id, key) {
 			continue
 		}
-		descriptor, ok := agents.Get(id)
-		if !ok || descriptor.KeyProxy.Upstream == "" {
+		address, own := keyProxyUpstream(id, endpoints[id])
+		if address == "" {
 			continue
 		}
-		upstream, err := url.Parse(descriptor.KeyProxy.Upstream)
-		if err != nil || upstream.Scheme != "https" || upstream.Host == "" {
-			return nil, fmt.Errorf("agent %s: key proxy upstream %q is not an https URL", id, descriptor.KeyProxy.Upstream)
+		upstream, err := url.Parse(address)
+		if err != nil || upstream.Host == "" || !(upstream.Scheme == "https" || own && upstream.Scheme == "http") {
+			return nil, fmt.Errorf("agent %s: key proxy upstream %q is not an https URL", id, address)
 		}
 		placeholder, err := newPlaceholder(id)
 		if err != nil {
@@ -88,6 +89,26 @@ func keyProxyRoutes(agentIDs []string, keys map[string]string, keep map[string]b
 		routes[id] = keyRoute{upstream: upstream, key: key, placeholder: placeholder}
 	}
 	return routes, nil
+}
+
+// keyProxyUpstream is where the proxy sends an agent's requests: the config's
+// endpoint of the user's own (own, which may be plain http, as a model on the
+// cluster often is), else the provider the config names, else the agent's
+// one provider. "" when the proxy does not carry the key: a provider it does
+// not know, or an agent of many providers without one named.
+func keyProxyUpstream(id string, endpoint config.Endpoint) (address string, own bool) {
+	descriptor, ok := agents.Get(id)
+	switch {
+	case !ok:
+		return "", false
+	case endpoint.BaseURL != "":
+		return endpoint.BaseURL, true
+	case endpoint.Provider != "":
+		return descriptor.KeyProxy.Providers[endpoint.Provider], false
+	case descriptor.Endpoint.Provider:
+		return "", false
+	}
+	return descriptor.KeyProxy.Upstream, false
 }
 
 // IsSubscriptionToken is whether key is a Claude subscription token
@@ -190,20 +211,27 @@ type keyProxyHandler struct {
 }
 
 func (h *keyProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	agent, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	path := strings.TrimPrefix(r.URL.Path, "/")
+	agent, rest, _ := strings.Cut(path, "/")
 	route, ok := h.routes[agent]
+	if _, named := agents.Get(agent); !ok && !named {
+		// A request outside the agent's path, from a part of the agent that
+		// keeps only the origin of its base URL (dsh's web tools add /v1/tools
+		// to it): the placeholder it carries names the agent, whose provider
+		// alone it may reach.
+		for _, candidate := range h.routes {
+			if carries(r, candidate.placeholder) != "" {
+				route, rest, ok = candidate, path, true
+				break
+			}
+		}
+	}
 	if !ok {
 		http.Error(w, "codeflower key proxy: no such agent", http.StatusNotFound)
 		return
 	}
 	// Which header the agent sends its key in, which gets the key in turn.
-	header := ""
-	switch {
-	case same(r.Header.Get("X-Api-Key"), route.placeholder):
-		header = "X-Api-Key"
-	case same(r.Header.Get("Authorization"), "Bearer "+route.placeholder):
-		header = "Authorization"
-	}
+	header := carries(r, route.placeholder)
 	if header == "" {
 		http.Error(w, "codeflower key proxy: the request does not carry this sandbox's key", http.StatusForbidden)
 		return
@@ -213,7 +241,7 @@ func (h *keyProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			request.Out.URL = &url.URL{
 				Scheme:   route.upstream.Scheme,
 				Host:     route.upstream.Host,
-				Path:     "/" + rest,
+				Path:     strings.TrimSuffix(route.upstream.Path, "/") + "/" + rest,
 				RawQuery: request.In.URL.RawQuery,
 			}
 			request.Out.Host = ""
@@ -236,6 +264,17 @@ func (h *keyProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// carries is the header in which r carries placeholder, or "".
+func carries(r *http.Request, placeholder string) string {
+	switch {
+	case same(r.Header.Get("X-Api-Key"), placeholder):
+		return "X-Api-Key"
+	case same(r.Header.Get("Authorization"), "Bearer "+placeholder):
+		return "Authorization"
+	}
+	return ""
 }
 
 func same(got, want string) bool {

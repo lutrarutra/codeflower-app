@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"codeflower-app/internal/config"
 )
 
 // keyProxyFor serves the proxy in front of upstream (an httptest TLS server)
@@ -86,8 +88,11 @@ func TestKeyProxyRefusesRequestsWithoutThisSandboxsPlaceholder(t *testing.T) {
 		{"/claude/v1/messages", "", "", http.StatusForbidden},
 		{"/claude/v1/messages", "X-Api-Key", "sk-ant-api03-cfproxy-other", http.StatusForbidden},
 		{"/claude/v1/messages", "Authorization", route.placeholder, http.StatusForbidden},
+		// Another agent's path, which this sandbox's proxy does not serve.
 		{"/codex/v1/responses", "Authorization", "Bearer " + route.placeholder, http.StatusNotFound},
-		{"/v1/messages", "X-Api-Key", route.placeholder, http.StatusNotFound},
+		// No agent's path: only with a placeholder of this sandbox.
+		{"/v1/messages", "X-Api-Key", "sk-ant-api03-cfproxy-other", http.StatusNotFound},
+		{"/v1/messages", "", "", http.StatusNotFound},
 	} {
 		request, _ := http.NewRequest(http.MethodPost, address+c.path, nil)
 		if c.header != "" {
@@ -182,12 +187,14 @@ func TestKeyProxyPassesWebSocketUpgrades(t *testing.T) {
 }
 
 func TestKeyProxyRoutesOnlyKeysItMayKeep(t *testing.T) {
-	keys := map[string]string{"claude": "sk-ant-api03-key", "codex": "sk-openai", "dsh": "sk-deepseek"}
-	routes, err := keyProxyRoutes([]string{"claude", "codex", "dsh", "opencode"}, keys, nil)
+	keys := map[string]string{"claude": "sk-ant-api03-key", "codex": "sk-openai", "dsh": "sk-deepseek", "opencode": "sk-or"}
+	// OpenCode's key, of no provider named, stays out.
+	routes, err := keyProxyRoutes([]string{"claude", "codex", "dsh", "opencode"}, keys, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes) != 2 || routes["claude"].upstream.Host != "api.anthropic.com" || routes["codex"].upstream.Host != "api.openai.com" {
+	if len(routes) != 3 || routes["claude"].upstream.Host != "api.anthropic.com" || routes["codex"].upstream.Host != "api.openai.com" ||
+		routes["dsh"].upstream.String() != "https://api.deepseek.com" {
 		t.Fatalf("routes %+v", routes)
 	}
 	if p := routes["claude"].placeholder; !strings.HasPrefix(p, "sk-ant-api03-cfproxy-") || len(p) < 60 {
@@ -198,9 +205,75 @@ func TestKeyProxyRoutesOnlyKeysItMayKeep(t *testing.T) {
 	}
 	// A subscription token, and a key the config keeps in the sandbox, go in.
 	keys["claude"] = "sk-ant-oat01-token"
-	routes, _ = keyProxyRoutes([]string{"claude", "codex"}, keys, map[string]bool{"codex": true})
+	routes, _ = keyProxyRoutes([]string{"claude", "codex"}, keys, map[string]bool{"codex": true}, nil)
 	if len(routes) != 0 {
 		t.Fatalf("routes %+v", routes)
+	}
+}
+
+func TestKeyProxyRoutesFollowTheConfigsProviderAndEndpoint(t *testing.T) {
+	keys := map[string]string{"dsh": "sk-cluster", "opencode": "sk-or"}
+	endpoints := map[string]config.Endpoint{
+		"dsh":      {BaseURL: "http://llm.cluster:8000/v1"},
+		"opencode": {Provider: "openrouter"},
+	}
+	routes, err := keyProxyRoutes([]string{"dsh", "opencode"}, keys, nil, endpoints)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routes["dsh"].upstream.String() != "http://llm.cluster:8000/v1" || routes["opencode"].upstream.String() != "https://openrouter.ai/api/v1" {
+		t.Fatalf("routes %+v", routes)
+	}
+	// A provider the proxy does not carry: the key goes into the sandbox.
+	endpoints["opencode"] = config.Endpoint{Provider: "google"}
+	if routes, _ = keyProxyRoutes([]string{"opencode"}, keys, nil, endpoints); len(routes) != 0 {
+		t.Fatalf("routes %+v", routes)
+	}
+	// An endpoint of the user's own wins over the provider's own URL.
+	endpoints["opencode"] = config.Endpoint{Provider: "openai", BaseURL: "https://gateway.example.org/openai/v1"}
+	if routes, _ = keyProxyRoutes([]string{"opencode"}, keys, nil, endpoints); routes["opencode"].upstream.Host != "gateway.example.org" {
+		t.Fatalf("routes %+v", routes)
+	}
+}
+
+func TestKeyProxyKeepsTheUpstreamsPathAndKnowsThePlaceholderElsewhere(t *testing.T) {
+	got := make(chan string, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.URL.Path + " " + r.Header.Get("Authorization")
+	}))
+	defer upstream.Close()
+	target, _ := url.Parse(upstream.URL + "/api/v1/")
+	route := keyRoute{upstream: target, key: "sk-real", placeholder: "sk-cfproxy-run"}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := startKeyProxy(listener, map[string]keyRoute{"dsh": route}, "", func(string) {})
+	defer proxy.Close()
+	for path, want := range map[string]string{
+		"/dsh/chat/completions": "/api/v1/chat/completions Bearer sk-real",
+		// dsh's web tools keep only the origin of their base URL.
+		"/v1/tools/search": "/api/v1/v1/tools/search Bearer sk-real",
+	} {
+		request, _ := http.NewRequest(http.MethodPost, "http://"+listener.Addr().String()+path, strings.NewReader("{}"))
+		request.Header.Set("Authorization", "Bearer "+route.placeholder)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if seen := <-got; seen != want {
+			t.Errorf("%s: upstream got %q, want %q", path, seen, want)
+		}
+	}
+	// Elsewhere without the placeholder: no agent to find.
+	response, err := http.Post("http://"+listener.Addr().String()+"/v1/tools/search", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d", response.StatusCode)
 	}
 }
 
@@ -265,7 +338,7 @@ func TestWorkerKeepsTheKeyAndGivesThePlaceholder(t *testing.T) {
 			}
 			banner := "kept outside the sandbox"
 			if !c.proxied {
-				banner = "stored in the project"
+				banner = "in the sandbox where the agent can read it"
 			}
 			if !strings.Contains(stderr.String(), banner) {
 				t.Errorf("banner: %s", stderr)
@@ -273,6 +346,68 @@ func TestWorkerKeepsTheKeyAndGivesThePlaceholder(t *testing.T) {
 			// The proxy's folder goes with the run.
 			if entries, _ := filepath.Glob(filepath.Join(directory, netDirectoryPrefix+"*")); len(entries) > 0 {
 				t.Errorf("left %v", entries)
+			}
+		})
+	}
+}
+
+func TestWorkerGivesTheEndpointAndNoKeyToAnOlderImage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script as the engine")
+	}
+	for _, c := range []struct {
+		name, labels, banner string
+		current              bool
+	}{
+		{"current image", `{"codeflower.key-proxy":"1"}`, "kept outside the sandbox, for OpenCode (openrouter)", true},
+		{"older image", `{}`, "endpoint from the config not used for OpenCode: this image is older", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			directory := t.TempDir()
+			t.Setenv("XDG_RUNTIME_DIR", directory)
+			state := filepath.Join(directory, "project")
+			if err := os.MkdirAll(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(directory, "out")
+			engine := filepath.Join(directory, "apptainer")
+			script := "#!/bin/sh\n[ \"$1\" = inspect ] && { echo '{\"data\":{\"attributes\":{\"labels\":" + c.labels + "}}}'; exit 0; }\n" +
+				"env | grep '^APPTAINERENV_' | sort > " + out + "\n"
+			if err := os.WriteFile(engine, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stderr := new(strings.Builder)
+			worker := Worker{
+				Agent: "opencode", Task: "t1", TaskAttempt: 1,
+				Engine:    EngineStatus{Name: EngineApptainer, Executable: engine},
+				Image:     filepath.Join(directory, "image.sif"),
+				State:     state,
+				APIKeys:   map[string]string{"opencode": "sk-or-secret"},
+				Endpoints: map[string]config.Endpoint{"opencode": {Provider: "openrouter"}},
+				Stdout:    io.Discard, Stderr: stderr,
+			}
+			if code, err := worker.Run(context.Background(), nil); code != 0 || err != nil {
+				t.Fatalf("run: %d, %v", code, err)
+			}
+			data, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := string(data)
+			if strings.Contains(seen, "sk-or-secret") {
+				t.Fatalf("the key reached the sandbox:\n%s", seen)
+			}
+			for _, want := range []string{
+				`APPTAINERENV_CODEFLOWER_AGENT_ENDPOINTS={"opencode":{"provider":"openrouter"}}`,
+				`APPTAINERENV_CODEFLOWER_API_KEYS={"opencode":"sk-cfproxy-`,
+				`APPTAINERENV_CODEFLOWER_KEY_PROXY=["opencode"]`,
+			} {
+				if strings.Contains(seen, want) != c.current {
+					t.Errorf("%q in what the sandbox got: %v, want %v:\n%s", want, !c.current, c.current, seen)
+				}
+			}
+			if !strings.Contains(stderr.String(), c.banner) {
+				t.Errorf("banner: %s", stderr)
 			}
 		})
 	}

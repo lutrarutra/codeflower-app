@@ -17,11 +17,18 @@
   },
   "credentialVariables": [
     "DEEPSEEK_API_KEY",
-    "CODEFLOWER_OPENAI_COMPAT_API_KEY"
+    "CODEFLOWER_OPENAI_COMPAT_API_KEY",
+    "CODEFLOWER_ENDPOINT_API_KEY"
   ],
   "providerHosts": [
     "api.deepseek.com"
   ],
+  "keyProxy": {
+    "upstream": "https://api.deepseek.com"
+  },
+  "endpoint": {
+    "baseURL": true
+  },
   "files": {
     "profiles/codeflower/package.json": {
       "name": "codeflower",

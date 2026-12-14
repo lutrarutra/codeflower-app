@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"encoding/json"
+	"net/url"
+	"slices"
 	"sort"
 
 	"codeflower-app/internal/config"
@@ -64,4 +66,18 @@ func MCPHosts(servers []config.MCPServer) []string {
 		}
 	}
 	return hosts
+}
+
+// EndpointHosts are the hosts of the config's endpoints of the user's own
+// (base_url), which an isolated sandbox reaches when the key proxy does not
+// carry the key for it (no key, or key_proxy: false).
+func EndpointHosts(endpoints map[string]config.Endpoint) []string {
+	var hosts []string
+	for _, endpoint := range endpoints {
+		if parsed, err := url.Parse(endpoint.BaseURL); err == nil && parsed.Hostname() != "" {
+			hosts = append(hosts, parsed.Hostname())
+		}
+	}
+	sort.Strings(hosts)
+	return slices.Compact(hosts)
 }

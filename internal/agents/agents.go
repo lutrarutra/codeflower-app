@@ -48,12 +48,30 @@ type Descriptor struct {
 	// adding the config's API key the sandbox does not get. No upstream: the
 	// agent's key goes into the sandbox.
 	KeyProxy KeyProxy `json:"keyProxy"`
+	// Endpoint says which of the config's endpoint settings the agent takes
+	// (base_url, provider): none, its key is for its one provider.
+	Endpoint Endpoint `json:"endpoint"`
 }
 
 // KeyProxy is an agent's provider behind the app's key proxy.
 type KeyProxy struct {
-	// Upstream is the provider's https origin, the proxy's only destination.
+	// Upstream is the provider's https URL, the proxy's only destination for
+	// the agent's key.
 	Upstream string `json:"upstream"`
+	// Providers, for an agent of many providers, are the API URLs of those
+	// the proxy carries, by the agent's names for them (the config's
+	// provider); a key for another provider goes into the sandbox.
+	Providers map[string]string `json:"providers"`
+}
+
+// Endpoint is a descriptor's endpoint block.
+type Endpoint struct {
+	// BaseURL: the agent takes an OpenAI-compatible endpoint of the user's
+	// own (base_url, with models).
+	BaseURL bool `json:"baseURL"`
+	// Provider: the agent works with many providers, and the config names the
+	// one its key is for (provider).
+	Provider bool `json:"provider"`
 }
 
 // Container is a descriptor's container block.

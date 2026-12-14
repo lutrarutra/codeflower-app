@@ -285,6 +285,14 @@ agents:                    # claude, codex, dsh or opencode
     api_key_file: ~/.codeflower/keys/openai   # a file holding the key (chmod 600)
   dsh:
     api_key_env: DEEPSEEK_API_KEY             # or a host environment variable
+  opencode:
+    provider: openrouter                      # which of OpenCode's providers the key is for
+    api_key_env: OPENROUTER_API_KEY
+# dsh or OpenCode on an OpenAI-compatible endpoint of your own (vLLM, Open WebUI, LiteLLM):
+#  dsh:
+#    base_url: https://llm.example.org/v1
+#    models: [qwen3-coder-30b]                # optional: else those its /models lists
+#    api_key_env: CLUSTER_LLM_KEY             # optional: an endpoint may take none
 icons:
   folder: ~/.codeflower/icons   # the icon gallery (the default); "off" mounts none
 images:                    # lets the agent generate icons it cannot find
@@ -329,12 +337,15 @@ tunnel:
   licenses. code flower ships and downloads no icons. With `images:` the agent can also generate one
   after asking you.
 - **API keys.** Per agent and for `images:`, give `api_key_env`, `api_key_file` or `api_key`. A file
-  holding a key must not be readable by others (`chmod 600`). Claude Code's and Codex's keys stay
-  outside the sandbox: the app adds them to the agent's requests, and the agent's files hold only a
-  placeholder that works for that sandbox while it runs (`key_proxy: false` puts the key in the
-  project instead). The agent can read the other keys, a Claude subscription token from `claude
-  setup-token` and sign-ins in the sandbox; `--isolate-network` limits where it can send them. See
-  [Prompt injection](#prompt-injection).
+  holding a key must not be readable by others (`chmod 600`). Agents' keys stay outside the sandbox:
+  the app adds them to the agent's requests, and the agent gets only a placeholder that works for
+  that sandbox while it runs (`key_proxy: false` puts the key in the sandbox instead). For OpenCode
+  name the key's `provider` (`openrouter`, `anthropic`, `openai`, `deepseek` or `opencode` stay
+  outside; another of OpenCode's providers goes into the agent's environment). dsh and OpenCode also
+  take an OpenAI-compatible endpoint of your own, `base_url` with optional `models`, whose key stays
+  outside too; it takes the place of dsh's endpoint saved in the Manage view while the config names
+  it. The agent can read a Claude subscription token from `claude setup-token` and sign-ins in the
+  sandbox; `--isolate-network` limits where it can send them. See [Prompt injection](#prompt-injection).
 - **MCP servers.** Each chat's agent gets the servers in `mcp_servers:`, through ACP (all four
   agents take them that way). A `command` runs inside the sandbox, so it must be installed there,
   for example in the project's environment. A server the agent cannot use (sse for Codex and dsh, a
@@ -438,14 +449,14 @@ runs inside the sandbox and stores the login in the project:
   OpenAI, Anthropic, OpenRouter, OpenCode Zen and others). A model on the cluster goes into
   `harness/opencode/opencode.jsonc` in the project.
 
-Or set an API key in [Settings](#settings) (not for OpenCode, which needs to know the key's provider). The sandbox needs internet access for sign-in and model
+Or set an API key in [Settings](#settings) (for OpenCode with the key's `provider`). The sandbox needs internet access for sign-in and model
 calls (with `--isolate-network`, through the app, and the node's `HTTPS_PROXY` if it has one).
 Anthropic does not permit third-party products to offer Claude.ai login, but does not prevent users
 from signing in to the unmodified Claude Code binary with their own subscription; whether using it
 through code flower is covered is not settled, so check that your use is permitted, or use an API key.
 
 A sign-in is stored in the project, where the agent can read it, refresh token included. An API key
-in Settings is safer: for Claude Code and Codex it stays outside the sandbox. For a Claude
+in Settings is safer: it stays outside the sandbox. For a Claude
 subscription, a token from `claude setup-token` as Claude Code's key (`sk-ant-oat…`) is the next
 best: it is stored in the project too, but it is one long-lived token without a refresh token. A
 sign-in already in the project takes the place of a key you set later: remove
@@ -456,11 +467,13 @@ sign-in already in the project takes the place of a key you set later: remove
 What the agent reads (data files, papers, web pages, issues) can contain instructions meant to take
 it over. Such an agent can read what its sandbox holds and send it out if the network lets it:
 
-- **Kept outside:** Claude Code's and Codex's API keys from the config. The app adds them to the
-  agent's requests; the sandbox gets a placeholder that works only for it, while it runs.
+- **Kept outside:** the agents' API keys from the config, also for your own endpoint (`base_url`).
+  The app adds them to the agent's requests; the sandbox gets a placeholder that works only for it,
+  while it runs.
 - **Inside, readable by the agent:** sign-ins (`harness/` in the project), a Claude subscription
-  token, DeepSeek and OpenCode keys, keys typed into an agent's own sign-in, and the secrets of MCP
-  servers in the config.
+  token, OpenCode keys for providers other than OpenRouter, Anthropic, OpenAI, DeepSeek and OpenCode
+  Zen, keys typed into an agent's own sign-in or the Manage view, and the secrets of MCP servers in
+  the config. A provider's error message may quote a few characters of the key.
 - `--isolate-network` limits where the agent can send what it reads to the agent's provider, the
   package sources you allow and your allowlist.
 

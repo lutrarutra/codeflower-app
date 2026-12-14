@@ -55,6 +55,39 @@ func TestLoadRejectsTyposAndUnknownAgents(t *testing.T) {
 	}
 }
 
+func TestEndpoints(t *testing.T) {
+	directory := t.TempDir()
+	write(t, directory, `
+agents:
+  opencode: {provider: openrouter, api_key_env: OPENROUTER_API_KEY}
+  dsh: {base_url: " http://llm.cluster:8000/v1 ", models: [qwen3-coder]}
+  claude: {model: opus}
+`, 0o644)
+	loaded, err := Load(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints := loaded.Endpoints()
+	if len(endpoints) != 2 || endpoints["opencode"].Provider != "openrouter" ||
+		endpoints["dsh"].BaseURL != "http://llm.cluster:8000/v1" || len(endpoints["dsh"].Models) != 1 {
+		t.Fatalf("got %+v", endpoints)
+	}
+	for content, want := range map[string]string{
+		"agents:\n  claude: {provider: anthropic}\n":                              "has one provider",
+		"agents:\n  codex: {base_url: https://x.example/v1}\n":                    "takes no endpoint",
+		"agents:\n  dsh: {base_url: llm.cluster/v1}\n":                            "not an http(s) URL",
+		"agents:\n  dsh: {base_url: \"https://u:p@x.example/v1\"}\n":              "not an http(s) URL",
+		"agents:\n  dsh: {models: [a]}\n":                                         "only with base_url",
+		"agents:\n  opencode: {provider: \"open router\"}\n":                      "not a provider name",
+		"agents:\n  opencode: {base_url: https://x.example/v1, models: [\"\"]}\n": "not a model name",
+	} {
+		write(t, directory, content, 0o600)
+		if _, err := Load(directory); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", content, err, want)
+		}
+	}
+}
+
 func TestInlineKeyNeedsPrivateFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no file modes")

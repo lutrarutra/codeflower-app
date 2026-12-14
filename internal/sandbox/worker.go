@@ -70,6 +70,11 @@ func NewToken() string {
 // agent, which removes it from its environment again.
 const APIKeysVariable = "CODEFLOWER_API_KEYS"
 
+// EndpointsVariable carries where the config's keys are for, as JSON by agent
+// (config.Endpoint), for the agents of many providers or with an endpoint of
+// the user's own; the bridge removes it from its environment.
+const EndpointsVariable = "CODEFLOWER_AGENT_ENDPOINTS"
+
 // Worker is one sandbox with its agent bridge. A worker for windows runs
 // every agent; a task, a terminal UI and a plugins fetch run run one.
 type Worker struct {
@@ -117,6 +122,9 @@ type Worker struct {
 	// KeepKeysInSandbox are the agents whose key goes into the sandbox even
 	// where the key proxy could keep it (the config's key_proxy: false).
 	KeepKeysInSandbox map[string]bool
+	// Endpoints say what an agent's key is for, where the agent has no one
+	// provider (the config's provider, base_url and models).
+	Endpoints map[string]config.Endpoint
 	// Images, when set, lets codeflower-sketch generate icons: the key is
 	// given in a private file for the worker's lifetime.
 	Images *config.ImageGeneration
@@ -321,7 +329,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	}
 
 	// The agents' API keys stay with the app (keyproxy.go).
-	keyRoutes, err := w.keyProxyRoutes(ctx)
+	keyRoutes, current, err := w.keyProxyRoutes(ctx)
 	if err != nil {
 		return 1, err
 	}
@@ -346,7 +354,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 		defer proxy.Close()
 		keyListen = listen
 	}
-	w.printKeys(keyRoutes)
+	w.printKeys(keyRoutes, current)
 
 	token := w.Token
 	if token == "" {
@@ -376,8 +384,12 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	if release := ImageRelease(ctx, w.Engine, w.Image); release != "" {
 		values["CODEFLOWER_IMAGE_VERSION"] = release
 	}
-	if keys := w.apiKeys(keyRoutes); len(keys) > 0 {
+	if keys := w.apiKeys(keyRoutes, current); len(keys) > 0 {
 		values[APIKeysVariable] = keys
+	}
+	if endpoints := w.endpointsRun(); current && len(endpoints) > 0 {
+		data, _ := json.Marshal(endpoints)
+		values[EndpointsVariable] = string(data)
 	}
 	if len(keyRoutes) > 0 {
 		keyProxyEnvironment(values, keyRoutes, keyListen)
@@ -546,12 +558,17 @@ func (w Worker) oneAgent() string {
 }
 
 // apiKeys is APIKeysVariable's value: the keys of the agents the sandbox
-// runs, or the placeholders of those whose keys the key proxy keeps.
-func (w Worker) apiKeys(routes map[string]keyRoute) string {
+// runs, or the placeholders of those whose keys the key proxy keeps. With an
+// image older than endpoints (current false), none for an agent with an
+// endpoint, whose bridge would take its key for the agent's default provider.
+func (w Worker) apiKeys(routes map[string]keyRoute, current bool) string {
 	keys := map[string]string{}
+	endpoints := w.endpointsRun()
 	for _, agent := range w.agentsRun() {
 		if route, ok := routes[agent]; ok {
 			keys[agent] = route.placeholder
+		} else if _, endpoint := endpoints[agent]; endpoint && !current {
+			continue
 		} else if key := w.APIKeys[agent]; key != "" {
 			keys[agent] = key
 		}
@@ -563,45 +580,89 @@ func (w Worker) apiKeys(routes map[string]keyRoute) string {
 	return string(data)
 }
 
-// keyProxyRoutes are the agents whose keys the key proxy keeps: none with an
-// image whose bridge does not know it, which would store the placeholder.
-func (w Worker) keyProxyRoutes(ctx context.Context) (map[string]keyRoute, error) {
+// endpointsRun are the config's endpoints of the agents the sandbox runs.
+func (w Worker) endpointsRun() map[string]config.Endpoint {
+	endpoints := map[string]config.Endpoint{}
 	if w.PluginsFetch {
-		return nil, nil
+		return endpoints
 	}
-	routes, err := keyProxyRoutes(w.agentsRun(), w.APIKeys, w.KeepKeysInSandbox)
-	if err != nil || len(routes) == 0 {
-		return routes, err
+	for _, agent := range w.agentsRun() {
+		if endpoint, ok := w.Endpoints[agent]; ok {
+			endpoints[agent] = endpoint
+		}
 	}
-	if labels, err := imageLabels(ctx, w.Engine, w.Image); err != nil || labels[KeyProxyLabel] != "1" {
-		return nil, nil
-	}
-	return routes, nil
+	return endpoints
 }
 
-// printKeys says, for each agent with a key from the config, where its key is.
-func (w Worker) printKeys(routes map[string]keyRoute) {
-	var kept, stored []string
+// keyProxyRoutes are the agents whose keys the key proxy keeps, and whether
+// the image's bridge knows the key proxy and endpoints (current): with an
+// older one there are no routes, as it would store the placeholder.
+func (w Worker) keyProxyRoutes(ctx context.Context) (map[string]keyRoute, bool, error) {
+	if w.PluginsFetch {
+		return nil, false, nil
+	}
+	routes, err := keyProxyRoutes(w.agentsRun(), w.APIKeys, w.KeepKeysInSandbox, w.Endpoints)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(routes) == 0 && len(w.endpointsRun()) == 0 {
+		return routes, false, nil
+	}
+	if labels, err := imageLabels(ctx, w.Engine, w.Image); err != nil || labels[KeyProxyLabel] != "1" {
+		return nil, false, nil
+	}
+	return routes, true, nil
+}
+
+// printKeys says, for each agent with a key or endpoint from the config,
+// where its key is.
+func (w Worker) printKeys(routes map[string]keyRoute, current bool) {
+	var kept, stored, older, keyless []string
+	endpoints := w.endpointsRun()
 	for _, agent := range w.agentsRun() {
 		key := w.APIKeys[agent]
+		endpoint, hasEndpoint := endpoints[agent]
+		label := AgentLabel(agent)
+		if where := endpointLabel(endpoint); where != "" {
+			label += " (" + where + ")"
+		}
 		switch {
-		case key == "" || w.PluginsFetch:
+		case w.PluginsFetch:
+		case hasEndpoint && !current:
+			older = append(older, AgentLabel(agent))
+		case key == "" && hasEndpoint:
+			keyless = append(keyless, label)
+		case key == "":
 		case routes[agent].key != "":
-			kept = append(kept, AgentLabel(agent))
+			kept = append(kept, label)
 		default:
-			why := "the agent can read it"
 			if IsSubscriptionToken(agent, key) {
-				why = "a subscription token, which the agent can read"
+				label += ", a subscription token"
 			}
-			stored = append(stored, fmt.Sprintf("%s (%s)", AgentLabel(agent), why))
+			stored = append(stored, label)
 		}
 	}
 	if len(kept) > 0 {
 		fmt.Fprintf(w.Stderr, "  api key  from the config, kept outside the sandbox, for %s\n", strings.Join(kept, ", "))
 	}
 	if len(stored) > 0 {
-		fmt.Fprintf(w.Stderr, "  api key  from the config, stored in the project, for %s\n", strings.Join(stored, ", "))
+		fmt.Fprintf(w.Stderr, "  api key  from the config, in the sandbox where the agent can read it, for %s\n", strings.Join(stored, "; "))
 	}
+	if len(keyless) > 0 {
+		fmt.Fprintf(w.Stderr, "  endpoint from the config, without a key, for %s\n", strings.Join(keyless, ", "))
+	}
+	if len(older) > 0 {
+		fmt.Fprintf(w.Stderr, "  endpoint from the config not used for %s: this image is older than endpoints; "+
+			"update it (codeflower pull)\n", strings.Join(older, ", "))
+	}
+}
+
+// endpointLabel names an endpoint in the banner: its URL, else its provider.
+func endpointLabel(endpoint config.Endpoint) string {
+	if endpoint.BaseURL != "" {
+		return endpoint.BaseURL
+	}
+	return endpoint.Provider
 }
 
 // pluginsRun are the config's plugins of the agents the sandbox runs.
@@ -626,6 +687,7 @@ func (w Worker) providerHosts() []string {
 	if w.Images != nil {
 		hosts = append(hosts, config.ImageProviders[w.Images.Provider])
 	}
+	hosts = append(hosts, EndpointHosts(w.endpointsRun())...)
 	return append(hosts, MCPHosts(w.MCPServers)...)
 }
 

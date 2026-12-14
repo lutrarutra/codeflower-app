@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -56,10 +58,30 @@ type Agent struct {
 	// APIKeyFile: a file on this computer that holds the agent's API key.
 	APIKeyFile string `yaml:"api_key_file"`
 	// KeyProxy: false puts the API key into the sandbox, in the agent's files
-	// in the project, where the agent can read it. By default the app keeps it
-	// and adds it to the agent's requests (Claude Code and Codex; a Claude
-	// subscription token always goes into the sandbox).
+	// or environment, where the agent can read it. By default the app keeps it
+	// and adds it to the agent's requests (a Claude subscription token, and a
+	// key for an OpenCode provider the proxy does not know, always go into the
+	// sandbox).
 	KeyProxy *bool `yaml:"key_proxy"`
+	// Provider: for OpenCode, which of its providers the key is for, by
+	// OpenCode's name (openrouter, anthropic, openai, deepseek, opencode, …), or
+	// a name of your own with base_url.
+	Provider string `yaml:"provider"`
+	// BaseURL: an OpenAI-compatible endpoint of your own (vLLM, Open WebUI,
+	// LiteLLM, …), for dsh and OpenCode, such as https://llm.example.org/v1.
+	// The key, if any, is for it.
+	BaseURL string `yaml:"base_url"`
+	// Models: the endpoint's models to offer; without them, those its
+	// GET /models lists when the sandbox starts.
+	Models []string `yaml:"models"`
+}
+
+// Endpoint is where an agent's key from the config is for, when the agent
+// does not have one provider (agents.<id>.provider, base_url, models).
+type Endpoint struct {
+	Provider string   `json:"provider,omitempty"`
+	BaseURL  string   `json:"baseURL,omitempty"`
+	Models   []string `json:"models,omitempty"`
 }
 
 // Icons configures the icon gallery.
@@ -218,9 +240,12 @@ func Load(directory string) (*Config, error) {
 	if err := decoder.Decode(config); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s: %w", config.Path, err)
 	}
-	for name := range config.Agents {
+	for name, entry := range config.Agents {
 		if !knownAgent(name) {
 			return nil, fmt.Errorf("%s: unknown agent %q under agents: use %s", config.Path, name, strings.Join(agents.IDs(), ", "))
+		}
+		if err := checkEndpoint(name, entry); err != nil {
+			return nil, fmt.Errorf("%s: %w", config.Path, err)
 		}
 	}
 	if provider := config.Images.Provider; provider != "" {
@@ -245,6 +270,53 @@ func Load(directory string) (*Config, error) {
 		}
 	}
 	return config, nil
+}
+
+// checkEndpoint checks an agent's provider, base_url and models against what
+// its descriptor says it takes.
+func checkEndpoint(name string, entry Agent) error {
+	descriptor, _ := agents.Get(name)
+	if entry.Provider != "" && !descriptor.Endpoint.Provider {
+		return fmt.Errorf("agents.%s.provider: %s has one provider", name, descriptor.Name)
+	}
+	if entry.Provider != "" && !providerName.MatchString(entry.Provider) {
+		return fmt.Errorf("agents.%s.provider: %q is not a provider name (letters, digits, - and _)", name, entry.Provider)
+	}
+	if entry.BaseURL != "" {
+		if !descriptor.Endpoint.BaseURL {
+			return fmt.Errorf("agents.%s.base_url: %s takes no endpoint of your own", name, descriptor.Name)
+		}
+		parsed, err := url.Parse(strings.TrimSpace(entry.BaseURL))
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" || parsed.User != nil ||
+			parsed.RawQuery != "" || parsed.Fragment != "" {
+			return fmt.Errorf("agents.%s.base_url: %q is not an http(s) URL such as https://llm.example.org/v1", name, entry.BaseURL)
+		}
+	}
+	if len(entry.Models) > 0 && entry.BaseURL == "" {
+		return fmt.Errorf("agents.%s.models: only with base_url", name)
+	}
+	for _, model := range entry.Models {
+		if strings.TrimSpace(model) == "" || strings.ContainsAny(model, "\r\n") {
+			return fmt.Errorf("agents.%s.models: %q is not a model name", name, model)
+		}
+	}
+	return nil
+}
+
+var providerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// Endpoints are the agents' endpoint settings, by agent: only those with one.
+func (c *Config) Endpoints() map[string]Endpoint {
+	endpoints := map[string]Endpoint{}
+	if c == nil {
+		return endpoints
+	}
+	for agent, entry := range c.Agents {
+		if entry.Provider != "" || entry.BaseURL != "" {
+			endpoints[agent] = Endpoint{Provider: entry.Provider, BaseURL: strings.TrimSpace(entry.BaseURL), Models: entry.Models}
+		}
+	}
+	return endpoints
 }
 
 func knownAgent(name string) bool {

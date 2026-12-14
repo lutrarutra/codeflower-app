@@ -22,7 +22,8 @@
     "OPENCODE_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY"
+    "OPENROUTER_API_KEY",
+    "CODEFLOWER_OPENCODE_API_KEY"
   ],
   "providerHosts": [
     "opencode.ai",
@@ -30,8 +31,22 @@
     "auth.openai.com",
     "chatgpt.com",
     "api.anthropic.com",
-    "openrouter.ai"
+    "openrouter.ai",
+    "api.deepseek.com"
   ],
+  "keyProxy": {
+    "providers": {
+      "anthropic": "https://api.anthropic.com/v1",
+      "openai": "https://api.openai.com/v1",
+      "openrouter": "https://openrouter.ai/api/v1",
+      "deepseek": "https://api.deepseek.com/v1",
+      "opencode": "https://opencode.ai/zen/v1"
+    }
+  },
+  "endpoint": {
+    "baseURL": true,
+    "provider": true
+  },
   "files": {
     "opencode.jsonc": "// Written once by codeflower; edit freely.\n// Providers of your own, e.g. vLLM on the cluster: https://opencode.ai/docs/providers\n// Without OpenCode Zen's free models: \"disabled_providers\": [\"opencode\"]\n{\n  \"share\": \"disabled\"\n}\n"
   },

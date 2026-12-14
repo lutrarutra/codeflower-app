@@ -294,6 +294,8 @@ type preparedSandbox struct {
 	apiKeys map[string]string
 	// keysInSandbox are the agents whose key the config puts into the sandbox.
 	keysInSandbox map[string]bool
+	// endpoints say what the agents' keys are for (provider, base_url).
+	endpoints map[string]config.Endpoint
 	// images is the image model from the config, if any.
 	images *config.ImageGeneration
 	// mcpServers are the config's MCP servers.
@@ -407,6 +409,13 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 		if images != nil {
 			hosts = append(hosts, config.ImageProviders[images.Provider])
 		}
+		endpoints := map[string]config.Endpoint{}
+		for _, agent := range agentsRun {
+			if endpoint, ok := options.userConfig.Endpoints()[agent]; ok {
+				endpoints[agent] = endpoint
+			}
+		}
+		hosts = append(hosts, sandbox.EndpointHosts(endpoints)...)
 		hosts = append(hosts, sandbox.MCPHosts(mcpServers)...)
 		fmt.Fprintf(os.Stderr, "  network  isolated: only %s and the hosts in %s\n",
 			strings.Join(hosts, ", "), isolation.Allowlist)
@@ -456,7 +465,7 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 	if !options.engineArgs.IsZero() {
 		fmt.Fprintf(os.Stderr, "  engine   %s\n", options.engineArgs)
 	}
-	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: options.userConfig.KeysInSandbox(),
+	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: options.userConfig.KeysInSandbox(), endpoints: options.userConfig.Endpoints(),
 		images: images, mcpServers: mcpServers, plugins: plugins, resources: options.resources,
 		variables: options.envValues, engineArgs: options.engineArgs, jobs: jobSettings}, nil
 }
@@ -493,6 +502,7 @@ func (p preparedSandbox) worker(agent string) sandbox.Worker {
 		Isolation:         p.isolation,
 		APIKeys:           p.apiKeys,
 		KeepKeysInSandbox: p.keysInSandbox,
+		Endpoints:         p.endpoints,
 		Images:            p.images,
 		MCPServers:        p.mcpServers,
 		Plugins:           p.plugins,
