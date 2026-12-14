@@ -28,7 +28,8 @@
     "console.anthropic.com"
   ],
   "goal": {
-    "maxLength": 4000
+    "maxLength": 4000,
+    "clear": "/goal clear"
   },
   "costEstimate": true,
   "subagents": {
