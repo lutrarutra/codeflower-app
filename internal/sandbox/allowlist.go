@@ -76,6 +76,11 @@ var AllowlistPresets = []AllowlistPreset{
 		Hosts: []string{"doi.org", "api.crossref.org", "api.openalex.org", "europepmc.org", "www.ebi.ac.uk",
 			"zenodo.org", "figshare.com", "ndownloader.figshare.com", "arxiv.org", "export.arxiv.org",
 			"api.biorxiv.org", "www.biorxiv.org"}},
+	// The widgets load from these hosts; without them a captcha in a chat's
+	// browser never appears, so the user cannot solve it after a handoff.
+	{Name: "captcha", Description: "captchas in a chat's browser: Cloudflare Turnstile, reCAPTCHA, hCaptcha",
+		Hosts: []string{"challenges.cloudflare.com", "www.google.com", "www.gstatic.com", "www.recaptcha.net",
+			"hcaptcha.com", "*.hcaptcha.com"}},
 }
 
 // AddPresets appends the presets an allowlist does not allow yet, under a

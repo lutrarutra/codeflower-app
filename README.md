@@ -440,7 +440,8 @@ it reach only its agents' services and the hosts in the allowlist file, printing
 - One host per line, `*.example.org` for subdomains, `example.org:8443` for another port. Edits apply
   at once.
 - `@NAME` allows every host of a service: `@pypi`, `@conda`, `@cran`, `@bioconductor`, `@npm`,
-  `@huggingface`, `@github`, `@ncbi`, `@ensembl`, `@uniprot`, `@ebi`. A new file lists them.
+  `@huggingface`, `@github`, `@ncbi`, `@ensembl`, `@uniprot`, `@ebi`, `@literature`, and `@captcha` for
+  captchas in a chat's browser. A new file lists them.
 - The agent is told how this works and asks you for what it needs, e.g. `@pypi`.
 - It needs no administrator rights: Docker and Podman on Linux, or an Apptainer that lets users run
   `apptainer exec --net --network none` (`codeflower check` says). Docker Desktop on macOS and Windows
