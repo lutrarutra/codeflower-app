@@ -193,8 +193,8 @@ func NewRootCommand() *cobra.Command {
 	sandbox.AppVersion = Version
 	root := &cobra.Command{
 		Use:   "codeflower",
-		Short: "Start code flower sandboxes for Claude Code, Codex, DeepSeek Harness, or OpenCode",
-		Long: `Start code flower sandboxes for Claude Code, Codex, DeepSeek Harness, or OpenCode.
+		Short: "Start code flower sandboxes for Claude Code, Codex, DeepSeek Harness, OpenCode, or Antigravity",
+		Long: `Start code flower sandboxes for Claude Code, Codex, DeepSeek Harness, OpenCode, or Antigravity.
 
 Run "codeflower sandbox" for a sandbox to work with from VS Code,
 "codeflower run TASK" to start an initial task in a session you can continue

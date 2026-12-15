@@ -75,6 +75,48 @@ func TestKeyProxyReplacesThePlaceholderWithTheKey(t *testing.T) {
 	}
 }
 
+// Antigravity sends its Gemini API key in Google's header, which gets the key
+// in turn; the path under the agent's prefix and the query stay.
+func TestKeyProxyReplacesThePlaceholderInGooglesHeader(t *testing.T) {
+	got := make(chan http.Header, 1)
+	var path, query string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, query = r.URL.Path, r.URL.RawQuery
+		got <- r.Header.Clone()
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+	address, route := keyProxyFor(t, upstream)
+	request, _ := http.NewRequest(http.MethodPost, address+"/claude/v1beta/models/gemini:streamGenerateContent?alt=sse", strings.NewReader("{}"))
+	request.Header.Set("X-Goog-Api-Key", route.placeholder)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", response.StatusCode)
+	}
+	header := <-got
+	if header.Get("X-Goog-Api-Key") != route.key || header.Get("X-Api-Key") != "" || header.Get("Authorization") != "" {
+		t.Fatalf("upstream got %v", header)
+	}
+	if path != "/v1beta/models/gemini:streamGenerateContent" || query != "alt=sse" {
+		t.Fatalf("upstream got %s?%s", path, query)
+	}
+	// Another sandbox's placeholder in it is refused.
+	request, _ = http.NewRequest(http.MethodPost, address+"/claude/v1beta/models", nil)
+	request.Header.Set("X-Goog-Api-Key", "sk-cfproxy-other")
+	response, err = http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("other placeholder: status %d", response.StatusCode)
+	}
+}
+
 func TestKeyProxyRefusesRequestsWithoutThisSandboxsPlaceholder(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("reached the provider: %s", r.URL)
@@ -189,12 +231,14 @@ func TestKeyProxyPassesWebSocketUpgrades(t *testing.T) {
 func TestKeyProxyRoutesOnlyKeysItMayKeep(t *testing.T) {
 	keys := map[string]string{"claude": "sk-ant-api03-key", "codex": "sk-openai", "dsh": "sk-deepseek", "opencode": "sk-or"}
 	// OpenCode's key, of no provider named, stays out.
-	routes, err := keyProxyRoutes([]string{"claude", "codex", "dsh", "opencode"}, keys, nil, nil)
+	keys["antigravity"] = "AIza-gemini"
+	routes, err := keyProxyRoutes([]string{"claude", "codex", "dsh", "opencode", "antigravity"}, keys, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes) != 3 || routes["claude"].upstream.Host != "api.anthropic.com" || routes["codex"].upstream.Host != "api.openai.com" ||
-		routes["dsh"].upstream.String() != "https://api.deepseek.com" {
+	if len(routes) != 4 || routes["claude"].upstream.Host != "api.anthropic.com" || routes["codex"].upstream.Host != "api.openai.com" ||
+		routes["dsh"].upstream.String() != "https://api.deepseek.com" ||
+		routes["antigravity"].upstream.String() != "https://generativelanguage.googleapis.com" {
 		t.Fatalf("routes %+v", routes)
 	}
 	if p := routes["claude"].placeholder; !strings.HasPrefix(p, "sk-ant-api03-cfproxy-") || len(p) < 60 {
@@ -410,5 +454,48 @@ func TestWorkerGivesTheEndpointAndNoKeyToAnOlderImage(t *testing.T) {
 				t.Errorf("banner: %s", stderr)
 			}
 		})
+	}
+}
+
+// The agents whose telemetry the config allows reach the bridge, which turns
+// it off for the others.
+func TestWorkerGivesTheAgentsWhoseTelemetryTheConfigAllows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script as the engine")
+	}
+	for _, allowed := range [][]string{nil, {"antigravity"}} {
+		directory := t.TempDir()
+		t.Setenv("XDG_RUNTIME_DIR", directory)
+		t.Setenv("CODEFLOWER_AGENTS_DIR", filepath.Join(directory, "agents"))
+		state := filepath.Join(directory, "project")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(directory, "out")
+		engine := filepath.Join(directory, "apptainer")
+		script := "#!/bin/sh\n[ \"$1\" = inspect ] && { echo '{\"data\":{\"attributes\":{\"labels\":{}}}}'; exit 0; }\n" +
+			"env | grep '^APPTAINERENV_' | sort > " + out + "\n"
+		if err := os.WriteFile(engine, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		worker := Worker{
+			Agent: "codex", Task: "t1", TaskAttempt: 1,
+			Engine:    EngineStatus{Name: EngineApptainer, Executable: engine},
+			Image:     filepath.Join(directory, "image.sif"),
+			State:     state,
+			Telemetry: allowed,
+			Stdout:    io.Discard, Stderr: io.Discard,
+		}
+		if code, err := worker.Run(context.Background(), nil); code != 0 || err != nil {
+			t.Fatalf("run: %d, %v", code, err)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		has := strings.Contains(string(data), `APPTAINERENV_CODEFLOWER_AGENT_TELEMETRY=["antigravity"]`)
+		if has != (allowed != nil) || allowed == nil && strings.Contains(string(data), "TELEMETRY") {
+			t.Fatalf("telemetry %v; the sandbox got:\n%s", allowed, data)
+		}
 	}
 }

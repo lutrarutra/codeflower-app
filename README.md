@@ -21,7 +21,7 @@
 </p>
 
 `codeflower` starts code flower sandboxes (workers): a container with an agent (Claude Code, Codex,
-DeepSeek Harness or OpenCode) that sees only the folders you give it, and that you chat with from VS Code or the
+DeepSeek Harness, OpenCode or Antigravity) that sees only the folders you give it, and that you chat with from VS Code or the
 browser. It is a single static Go binary with a window for people who do not use a terminal and a
 command line for workstations and clusters.
 
@@ -121,7 +121,7 @@ from the list, which does not stop it.
 ### `codeflower sandbox`
 
 Starts a sandbox for a project and keeps it running until Ctrl+C or SIGTERM. Every agent runs in it:
-Claude Code, Codex, DeepSeek Harness and OpenCode. Each chat is one agent's, chosen when it starts; sign in
+Claude Code, Codex, DeepSeek Harness, OpenCode and Antigravity. Each chat is one agent's, chosen when it starts; sign in
 to the agents from VS Code's Agents node or the page's Manage view.
 
 ```sh
@@ -161,8 +161,8 @@ codeflower run --agent codex --input ~/data/study42 --output ~/results/study42 \
 ```
 
 Like `codeflower sandbox`, with the same flags, but sends the task (the argument, `-` for standard input, or
-`--prompt FILE`) as the first prompt of a new chat with the agent `--agent` names (`claude`, `codex`, `dsh` or
-`opencode`; asked for on a terminal). Connect from VS Code or the page to follow it,
+`--prompt FILE`) as the first prompt of a new chat with the agent `--agent` names (`claude`, `codex`, `dsh`,
+`opencode` or `antigravity`; asked for on a terminal). Connect from VS Code or the page to follow it,
 answer its questions and continue the chat. If the project is not signed in yet, the task waits until
 you connect and sign in.
 
@@ -276,7 +276,7 @@ projects_dir: ~/codeflower/projects   # --projects-dir
 env_dir: /scratch/$USER/codeflower    # --env-dir (default: unset, in the project)
 image_dir: /shared/$USER/images   # $CODEFLOWER_IMAGE_DIR (default ~/codeflower/images); set, Podman also keeps a .tar copy here
 skills: [~/more-skills]    # more skills folders to mount in every sandbox
-agents:                    # claude, codex, dsh or opencode
+agents:                    # claude, codex, dsh, opencode or antigravity
   claude:
     model: opus            # for `codeflower task`, unless --model is given
     effort: high           # likewise --effort
@@ -288,6 +288,9 @@ agents:                    # claude, codex, dsh or opencode
   opencode:
     provider: openrouter                      # which of OpenCode's providers the key is for
     api_key_env: OPENROUTER_API_KEY
+  antigravity:
+    api_key_env: GEMINI_API_KEY               # a Gemini API key (Google AI Studio)
+    telemetry: true                           # optional: code flower turns its telemetry off otherwise
 # dsh or OpenCode on an OpenAI-compatible endpoint of your own (vLLM, Open WebUI, LiteLLM):
 #  dsh:
 #    base_url: https://llm.example.org/v1
@@ -346,6 +349,12 @@ tunnel:
   outside too; it takes the place of dsh's endpoint saved in the Manage view while the config names
   it. The agent can read a Claude subscription token from `claude setup-token` and sign-ins in the
   sandbox; `--isolate-network` limits where it can send them. See [Prompt injection](#prompt-injection).
+- **Per project.** A project's settings, `NAME.sandbox.yaml` next to its folder, may have an `agents:` block
+  of the same form, e.g. its own key (`api_key_env`, `api_key_file`). Each agent's entry there takes the
+  place of the config's for that project: a key comes with what it is for (`provider`, `base_url`, `models`,
+  `key_proxy`), and `model`, `effort`, `options` and `telemetry` replace the config's one by one. Every
+  start of the project uses it (`sandbox`, `run`, `task`, `tui`, the window), the key stays outside the
+  sandbox, and `codeflower sandbox` keeps the block as written when it saves the file.
 - **MCP servers.** Each chat's agent gets the servers in `mcp_servers:`, through ACP (all four
   agents take them that way). A `command` runs inside the sandbox, so it must be installed there,
   for example in the project's environment. A server the agent cannot use (sse for Codex and dsh, a
@@ -448,6 +457,14 @@ runs inside the sandbox and stores the login in the project:
 - OpenCode: a terminal into the sandbox runs `opencode auth login` (a ChatGPT subscription, or a key for
   OpenAI, Anthropic, OpenRouter, OpenCode Zen and others). A model on the cluster goes into
   `harness/opencode/opencode.jsonc` in the project.
+- Antigravity: a terminal into the sandbox signs in with a personal Google account (open the link it
+  shows, then paste the code), or set a Gemini API key in Settings. Google's terms allow its use
+  through another interface such as code flower; they forbid using its sign-in outside it, so the
+  sign-in stays in the sandbox. Google uses chats of personal accounts to improve its products unless
+  Enable Telemetry is off in Antigravity's `/config`, a setting saved with the account; its terminal
+  UI's first start asks, with that use ticked already. code flower
+  also starts it with `--disable-telemetry` (`agents.antigravity.telemetry: true` leaves that out,
+  which some of its models from other makers need).
 
 Or set an API key in [Settings](#settings) (for OpenCode with the key's `provider`). The sandbox needs internet access for sign-in and model
 calls (with `--isolate-network`, through the app, and the node's `HTTPS_PROXY` if it has one).
@@ -460,7 +477,8 @@ in Settings is safer: it stays outside the sandbox. For a Claude
 subscription, a token from `claude setup-token` as Claude Code's key (`sk-ant-oat…`) is the next
 best: it is stored in the project too, but it is one long-lived token without a refresh token. A
 sign-in already in the project takes the place of a key you set later: remove
-`harness/claude/.credentials.json` (Codex: `harness/codex/auth.json`) to use the key.
+`harness/claude/.credentials.json` (Codex: `harness/codex/auth.json`, Antigravity:
+`home/.gemini/antigravity-cli/antigravity-oauth-token`) to use the key.
 
 ## Prompt injection
 
@@ -470,7 +488,7 @@ it over. Such an agent can read what its sandbox holds and send it out if the ne
 - **Kept outside:** the agents' API keys from the config, also for your own endpoint (`base_url`).
   The app adds them to the agent's requests; the sandbox gets a placeholder that works only for it,
   while it runs.
-- **Inside, readable by the agent:** sign-ins (`harness/` in the project), a Claude subscription
+- **Inside, readable by the agent:** sign-ins (`harness/` and Antigravity's `home/.gemini/` in the project), a Claude subscription
   token, OpenCode keys for providers other than OpenRouter, Anthropic, OpenAI, DeepSeek and OpenCode
   Zen, keys typed into an agent's own sign-in or the Manage view, and the secrets of MCP servers in
   the config. A provider's error message may quote a few characters of the key.
@@ -494,7 +512,7 @@ make app-test           # go vet and go test
 
 To work on it with the other components, clone
 [codeflower-workspace](https://github.com/lutrarutra/codeflower-workspace), which has this repo as
-the `app/` submodule; `make dev-run AGENT=claude|codex|dsh|opencode` there starts a development worker. How the
+the `app/` submodule; `make dev-run AGENT=claude|codex|dsh|opencode|antigravity` there starts a development worker. How the
 parts fit together is in its [architecture document](https://github.com/lutrarutra/codeflower-workspace/blob/main/docs/architecture.md#how-code-flower-fits-together).
 The tests do not cover Apptainer or a cluster: try the image under Apptainer, and the connection from
 the login node to a compute node, before relying on it there.

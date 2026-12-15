@@ -204,7 +204,7 @@ func (s *Server) pullImage(w http.ResponseWriter, r *http.Request) {
 		pull.out.progress = nil
 		pull.mu.Unlock()
 		if err == nil {
-			err = pullClaude(ctx, engine, name, pull)
+			err = pullAgents(ctx, engine, name, pull)
 		}
 		pull.mu.Lock()
 		defer pull.mu.Unlock()
@@ -223,23 +223,15 @@ func (s *Server) pullImage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, pull.view())
 }
 
-// pullClaude downloads the Claude Code the image needs, as `codeflower pull`
-// does, so a later start needs no internet for it either.
-func pullClaude(ctx context.Context, engine sandbox.EngineStatus, name string, out *imagePull) error {
+// pullAgents downloads the agents the image needs that the app keeps outside
+// it (Claude Code, Antigravity), as `codeflower pull` does, so a later start
+// needs no internet for them either.
+func pullAgents(ctx context.Context, engine sandbox.EngineStatus, name string, out *imagePull) error {
 	resolved, err := sandbox.ResolveImage(name, engine.Name)
 	if err != nil {
 		return err
 	}
-	version, err := sandbox.ImageClaudeVersion(ctx, engine, resolved)
-	if err != nil || version == "" {
-		return err
-	}
-	directory, err := sandbox.EnsureClaude(ctx, version, out)
-	if err != nil {
-		return fmt.Errorf("could not download Claude Code %s: %w", version, err)
-	}
-	fmt.Fprintf(out, "Claude Code %s is ready in %s.\n", version, directory)
-	return nil
+	return sandbox.PullAgents(ctx, engine, resolved, out)
 }
 
 // dismissPull cancels a download that runs, or takes a finished one off the list.

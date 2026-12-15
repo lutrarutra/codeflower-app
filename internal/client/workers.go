@@ -508,6 +508,11 @@ func (s *Server) startWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	// The project's own agents' settings take the place of the config's.
+	if loaded, err = sandbox.ProjectConfig(loaded, state); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	sandbox.SetImageDir(loaded.ImageDirectory())
 	apiKeys, err := loaded.APIKeys()
 	if err != nil {
@@ -609,7 +614,7 @@ func (s *Server) startWorker(w http.ResponseWriter, r *http.Request) {
 	run := sandbox.Worker{
 		Token:  sandbox.NewToken(),
 		Engine: engine, Image: image, State: state, Env: env, Workspace: workspace, Binds: binds,
-		Isolation: isolation, APIKeys: apiKeys, KeepKeysInSandbox: loaded.KeysInSandbox(), Endpoints: loaded.Endpoints(), Images: images, MCPServers: loaded.MCPServers(),
+		Isolation: isolation, APIKeys: apiKeys, KeepKeysInSandbox: loaded.KeysInSandbox(), ProjectKeys: loaded.ProjectKeys(), Endpoints: loaded.Endpoints(), Telemetry: loaded.Telemetry(), Images: images, MCPServers: loaded.MCPServers(),
 		Plugins: loaded.AllPlugins(), Jobs: jobSettings,
 	}
 	item := &worker{

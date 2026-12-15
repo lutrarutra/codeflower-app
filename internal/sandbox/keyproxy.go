@@ -245,12 +245,13 @@ func (h *keyProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				RawQuery: request.In.URL.RawQuery,
 			}
 			request.Out.Host = ""
-			request.Out.Header.Del("X-Api-Key")
-			request.Out.Header.Del("Authorization")
+			for _, name := range keyHeaders {
+				request.Out.Header.Del(name)
+			}
 			if header == "Authorization" {
 				request.Out.Header.Set("Authorization", "Bearer "+route.key)
 			} else {
-				request.Out.Header.Set("X-Api-Key", route.key)
+				request.Out.Header.Set(header, route.key)
 			}
 		},
 		Transport: h.transport,
@@ -266,11 +267,18 @@ func (h *keyProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
+// keyHeaders are the headers agents send their key in: Anthropic's, Google's
+// (Antigravity's Gemini API key) and a bearer token. None of them leaves the
+// proxy as the agent sent it.
+var keyHeaders = []string{"X-Api-Key", "X-Goog-Api-Key", "Authorization"}
+
 // carries is the header in which r carries placeholder, or "".
 func carries(r *http.Request, placeholder string) string {
 	switch {
 	case same(r.Header.Get("X-Api-Key"), placeholder):
 		return "X-Api-Key"
+	case same(r.Header.Get("X-Goog-Api-Key"), placeholder):
+		return "X-Goog-Api-Key"
 	case same(r.Header.Get("Authorization"), "Bearer "+placeholder):
 		return "Authorization"
 	}

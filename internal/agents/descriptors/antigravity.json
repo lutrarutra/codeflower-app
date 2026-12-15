@@ -1,0 +1,40 @@
+{
+  "id": "antigravity",
+  "name": "Antigravity",
+  "description": "Google's Gemini models. Sign in with a personal Google account or use a Gemini API key.",
+  "color": "cyan",
+  "icon": {
+    "file": "icon.svg"
+  },
+  "order": 50,
+  "launch": "/opt/codeflower/agents/antigravity/antigravity",
+  "home": {
+    "variable": "CODEFLOWER_ANTIGRAVITY_HOME",
+    "path": "home/.gemini",
+    "skills": "config/skills"
+  },
+  "env": {
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true"
+  },
+  "credentialVariables": [
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS"
+  ],
+  "providerHosts": [
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "aicode.googleapis.com",
+    "www.googleapis.com",
+    "oauth2.googleapis.com",
+    "generativelanguage.googleapis.com",
+    "lh3.googleusercontent.com"
+  ],
+  "keyProxy": {
+    "upstream": "https://generativelanguage.googleapis.com"
+  },
+  "telemetry": true,
+  "goal": {
+    "maxLength": 4000
+  }
+}

@@ -88,6 +88,29 @@ agents:
 	}
 }
 
+func TestTelemetryOnlyForAgentsThatSendIt(t *testing.T) {
+	directory := t.TempDir()
+	write(t, directory, "agents:\n  antigravity: {telemetry: true}\n", 0o644)
+	loaded, err := Load(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Telemetry(); len(got) != 1 || got[0] != "antigravity" {
+		t.Fatalf("telemetry %v", got)
+	}
+	write(t, directory, "agents:\n  antigravity: {telemetry: false}\n", 0o644)
+	if loaded, err := Load(directory); err != nil || len(loaded.Telemetry()) != 0 {
+		t.Fatalf("telemetry false: %v, %v", loaded.Telemetry(), err)
+	}
+	write(t, directory, "agents:\n  claude: {telemetry: true}\n", 0o644)
+	if _, err := Load(directory); err == nil || !strings.Contains(err.Error(), "agents.claude.telemetry") {
+		t.Fatalf("claude telemetry: %v", err)
+	}
+	if got := (*Config)(nil).Telemetry(); len(got) != 0 {
+		t.Fatalf("nil config: %v", got)
+	}
+}
+
 func TestInlineKeyNeedsPrivateFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no file modes")
@@ -339,5 +362,103 @@ func TestJobsConfig(t *testing.T) {
 	loaded, _ = Load(directory)
 	if profile, found, err := loaded.SchedulerProfile("mine"); !found || err != nil || profile.Extends != "pbs" {
 		t.Fatalf("a profile file: %+v %v %v", profile, found, err)
+	}
+}
+
+func TestAProjectsAgentsTakeThePlaceOfTheConfigs(t *testing.T) {
+	directory := t.TempDir()
+	write(t, directory, `agents:
+  opencode:
+    provider: openrouter
+    api_key: sk-or-config
+    model: openrouter/a
+    effort: high
+    options: {speed: fast, mode: build}
+  codex:
+    api_key: sk-config
+`, 0o600)
+	loaded, err := Load(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LAB_OPENCODE_KEY", "sk-lab")
+	settings := filepath.Join(t.TempDir(), "lab.sandbox.yaml")
+	merged, err := loaded.WithProjectAgents(settings, map[string]Agent{
+		// A key with its own endpoint: none of the config's endpoint stays.
+		"opencode":    {BaseURL: "https://llm.lab.example/v1", APIKeyEnv: "LAB_OPENCODE_KEY", Options: map[string]string{"mode": "plan"}},
+		"antigravity": {Effort: "low"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opencode := merged.Agent("opencode")
+	if opencode.Provider != "" || opencode.BaseURL != "https://llm.lab.example/v1" || opencode.APIKey != "" || !opencode.FromProject() {
+		t.Fatalf("the key and what it is for come together: %+v", opencode)
+	}
+	if opencode.Model != "openrouter/a" || opencode.Effort != "high" || opencode.Options["speed"] != "fast" || opencode.Options["mode"] != "plan" {
+		t.Fatalf("model, effort and options are replaced one by one: %+v", opencode)
+	}
+	keys, err := merged.APIKeys()
+	if err != nil || keys["opencode"] != "sk-lab" || keys["codex"] != "sk-config" {
+		t.Fatalf("keys %v %v", keys, err)
+	}
+	if !merged.ProjectKeys()["opencode"] || merged.ProjectKeys()["codex"] || merged.ProjectKeys()["antigravity"] {
+		t.Fatalf("project keys %v", merged.ProjectKeys())
+	}
+	if merged.Agent("antigravity").Effort != "low" || merged.Agent("antigravity").FromProject() {
+		t.Fatalf("an entry without a key: %+v", merged.Agent("antigravity"))
+	}
+	// The config itself is unchanged.
+	if loaded.Agent("opencode").Provider != "openrouter" || loaded.Agent("opencode").Options["mode"] != "build" || len(loaded.Agents) != 2 {
+		t.Fatalf("config changed: %+v", loaded.Agents)
+	}
+	// A key only in the project, and none at all.
+	if same, err := loaded.WithProjectAgents(settings, nil); err != nil || same != loaded {
+		t.Fatalf("no entries: %v %v", same, err)
+	}
+	if merged, err := (*Config)(nil).WithProjectAgents(settings, map[string]Agent{"claude": {APIKeyEnv: "LAB_OPENCODE_KEY"}}); err != nil ||
+		merged.Agent("claude").APIKeyEnv != "LAB_OPENCODE_KEY" {
+		t.Fatalf("without a config: %v %v", merged, err)
+	}
+}
+
+func TestAProjectsAgentsAreCheckedAsTheConfigsAre(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "lab.sandbox.yaml")
+	if err := os.WriteFile(settings, []byte("agents: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		entries map[string]Agent
+		want    string
+	}{
+		{map[string]Agent{"gemini": {}}, `unknown agent "gemini"`},
+		{map[string]Agent{"claude": {BaseURL: "https://x/v1"}}, "takes no endpoint"},
+		{map[string]Agent{"codex": {Telemetry: new(bool)}}, "has no telemetry"},
+	} {
+		if _, err := (&Config{}).WithProjectAgents(settings, bad.entries); err == nil || !strings.Contains(err.Error(), bad.want) || !strings.Contains(err.Error(), settings) {
+			t.Errorf("%v: %v", bad.entries, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := (&Config{}).WithProjectAgents(settings, map[string]Agent{"claude": {APIKey: "sk-ant-x"}}); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+			t.Errorf("an inline key in a readable file: %v", err)
+		}
+	}
+	// A relative key file is next to the settings file, and errors name it.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(settings), "gemini.key"), []byte("AIza-lab\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := (&Config{Path: "/config/config.yaml", Directory: "/config"}).WithProjectAgents(settings, map[string]Agent{
+		"antigravity": {APIKeyFile: "gemini.key"},
+		"claude":      {APIKeyEnv: "UNSET_LAB_VARIABLE"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, err := merged.APIKey("antigravity"); err != nil || key != "AIza-lab" {
+		t.Fatalf("key file %q %v", key, err)
+	}
+	if _, err := merged.APIKey("claude"); err == nil || !strings.Contains(err.Error(), settings) {
+		t.Fatalf("unset variable: %v", err)
 	}
 }

@@ -703,7 +703,13 @@ func canSignInFromTask(argument string, terminal bool) bool {
 // taskDefaults fills the model, effort and settings the user left out from the
 // agent's entry in the config; --option values win over the config's.
 func (options sandboxOptions) taskDefaults(model, effort string, settings map[string]string) (string, string, map[string]string) {
-	defaults := options.userConfig.Agent(options.agent)
+	// The project's own settings of the agent take the place of the config's;
+	// a settings file that cannot be read is reported when the task prepares.
+	agentConfig := options.userConfig
+	if merged, err := sandbox.ProjectConfig(options.userConfig, options.stateDirectory()); err == nil {
+		agentConfig = merged
+	}
+	defaults := agentConfig.Agent(options.agent)
 	if strings.TrimSpace(model) == "" {
 		model = defaults.Model
 	}

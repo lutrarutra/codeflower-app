@@ -51,6 +51,9 @@ type Descriptor struct {
 	// Endpoint says which of the config's endpoint settings the agent takes
 	// (base_url, provider): none, its key is for its one provider.
 	Endpoint Endpoint `json:"endpoint"`
+	// Telemetry: the agent sends telemetry unless the bridge turns it off,
+	// which it does unless the config allows it (agents.<id>.telemetry).
+	Telemetry bool `json:"telemetry"`
 }
 
 // KeyProxy is an agent's provider behind the app's key proxy.

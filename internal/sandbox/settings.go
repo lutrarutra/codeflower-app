@@ -1,13 +1,17 @@
 package sandbox
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"codeflower-app/internal/config"
 )
 
 // Settings are how `codeflower sandbox` last started a project, saved next
@@ -40,13 +44,17 @@ type Settings struct {
 	Env                []string `yaml:"env"`
 	EngineArgs         string   `yaml:"engine_args"`
 	// Jobs is --jobs: a scheduler, or off; empty follows the config.
-	Jobs          string `yaml:"jobs,omitempty"`
-	Server        bool   `yaml:"server"`
-	Host          string `yaml:"host"`
-	AdvertiseHost string `yaml:"advertise_host"`
-	Port          int    `yaml:"port"`
-	NoTunnel      bool   `yaml:"no_tunnel"`
-	ForwardTo     string `yaml:"forward_to"`
+	Jobs string `yaml:"jobs,omitempty"`
+	// Agents are the project's own settings of its agents, as config.yaml's
+	// agents: (AgentSettings): only the user writes them, and the file keeps
+	// them as written. No flag sets them.
+	Agents        yaml.Node `yaml:"agents,omitempty"`
+	Server        bool      `yaml:"server"`
+	Host          string    `yaml:"host"`
+	AdvertiseHost string    `yaml:"advertise_host"`
+	Port          int       `yaml:"port"`
+	NoTunnel      bool      `yaml:"no_tunnel"`
+	ForwardTo     string    `yaml:"forward_to"`
 	// Key is the worker's token (NewToken), and Certificate its TLS
 	// certificate and key: kept, so the links VS Code and browsers saved
 	// still connect after a restart.
@@ -79,6 +87,7 @@ var settingsComments = map[string]string{
 	"time_limit":           "Time the agent has, e.g. 8h; empty for the batch job's time limit.",
 	"env":                  "Environment variables: NAME=VALUE, or NAME for its value where the sandbox starts (keeps secrets out of this file).",
 	"engine_args":          "Container engine flags, e.g. --gpus all --shm-size 8g.",
+	"agents":               "This project's own settings of its agents, as config.yaml's agents:, in their place here. Keys named here stay outside the sandbox.",
 	"server":               "Also serve the chat page on the worker's port.",
 	"host":                 "Interface the worker listens on (Apptainer).",
 	"advertise_host":       "Address printed in the links; empty for this node's address.",
@@ -87,6 +96,53 @@ var settingsComments = map[string]string{
 	"forward_to":           "SSH host whose 127.0.0.1:PORT reaches the worker through ssh -R while it runs; empty for none.",
 	"key":                  "Secret that VS Code and the page connect with. Anyone who has it controls the agent.",
 	"tls":                  "The worker's TLS certificate; links name its fingerprint.",
+}
+
+// agentsExample shows, in a file without them, how to give the project its
+// own agents' settings.
+const agentsExample = "\nThis project's own settings of its agents, as config.yaml's agents:, which they take the place of here.\n" +
+	"A key named here stays outside the sandbox, like config.yaml's. For example:\n" +
+	"agents:\n" +
+	"  antigravity:\n" +
+	"    api_key_env: GEMINI_API_KEY_LAB   # or api_key_file: ~/.codeflower/keys/gemini-lab\n" +
+	"  claude:\n" +
+	"    api_key_file: ~/.codeflower/keys/anthropic-lab"
+
+// AgentSettings are the project's own agents: entries, read as strictly as
+// config.yaml's, so a mistyped key is an error rather than a key left out.
+func (s Settings) AgentSettings() (map[string]config.Agent, error) {
+	if s.Agents.IsZero() {
+		return nil, nil
+	}
+	data, err := yaml.Marshal(&s.Agents)
+	if err != nil {
+		return nil, err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	var agents map[string]config.Agent
+	if err := decoder.Decode(&agents); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("agents: %w", err)
+	}
+	return agents, nil
+}
+
+// ProjectConfig is loaded with the project's own agents' settings, from the
+// settings file next to the project folder (state), when it has some.
+func ProjectConfig(loaded *config.Config, state string) (*config.Config, error) {
+	path := SettingsFile(state)
+	settings, err := ReadSettings(path)
+	if errors.Is(err, ErrNoSettings) {
+		return loaded, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	agents, err := settings.AgentSettings()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return loaded.WithProjectAgents(path, agents)
 }
 
 // SettingsFile is where a project's Settings are: next to its folder, as
@@ -119,6 +175,17 @@ func ReadSettings(path string) (Settings, error) {
 	if err := yaml.Unmarshal(data, &settings); err != nil {
 		return settings, fmt.Errorf("%s: %w", path, err)
 	}
+	// The agents' settings as the user wrote them, comments included, which
+	// a struct field does not keep.
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err == nil && len(document.Content) == 1 {
+		root := document.Content[0]
+		for index := 0; index+1 < len(root.Content); index += 2 {
+			if root.Content[index].Value == "agents" {
+				settings.Agents = *root.Content[index+1]
+			}
+		}
+	}
 	if settings.Port < 0 || settings.Port > 65535 {
 		return settings, fmt.Errorf("%s: port must be between 0 and 65535", path)
 	}
@@ -140,6 +207,15 @@ func WriteSettings(path, project string, settings Settings) error {
 		key := node.Content[index]
 		// A blank line before each setting, for reading.
 		key.HeadComment = "\n" + settingsComments[key.Value]
+		// The agents' settings as read, with their comments, which encoding
+		// the struct drops.
+		if key.Value == "agents" {
+			agents := settings.Agents
+			node.Content[index+1] = &agents
+		}
+	}
+	if settings.Agents.IsZero() {
+		node.FootComment = agentsExample
 	}
 	var text strings.Builder
 	encoder := yaml.NewEncoder(&text)

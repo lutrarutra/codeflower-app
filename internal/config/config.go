@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -74,6 +76,26 @@ type Agent struct {
 	// Models: the endpoint's models to offer; without them, those its
 	// GET /models lists when the sandbox starts.
 	Models []string `yaml:"models"`
+	// Telemetry: true lets an agent that sends its maker telemetry
+	// (Antigravity) do so; code flower turns it off otherwise. Some of
+	// Antigravity's models from other makers need it on.
+	Telemetry *bool `yaml:"telemetry"`
+
+	// source is the file the entry's key and what it is for came from, when
+	// not config.yaml: a project's settings (WithProjectAgents).
+	source string
+}
+
+// keyed says whether the entry names a key or what a key is for.
+func (a Agent) keyed() bool {
+	return a.APIKey != "" || a.APIKeyEnv != "" || a.APIKeyFile != "" || a.KeyProxy != nil ||
+		a.Provider != "" || a.BaseURL != "" || len(a.Models) > 0
+}
+
+// FromProject says whether the agent's key, and what it is for, come from a
+// project's settings rather than config.yaml.
+func (a Agent) FromProject() bool {
+	return a.source != ""
 }
 
 // Endpoint is where an agent's key from the config is for, when the agent
@@ -240,13 +262,8 @@ func Load(directory string) (*Config, error) {
 	if err := decoder.Decode(config); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s: %w", config.Path, err)
 	}
-	for name, entry := range config.Agents {
-		if !knownAgent(name) {
-			return nil, fmt.Errorf("%s: unknown agent %q under agents: use %s", config.Path, name, strings.Join(agents.IDs(), ", "))
-		}
-		if err := checkEndpoint(name, entry); err != nil {
-			return nil, fmt.Errorf("%s: %w", config.Path, err)
-		}
+	if err := checkAgents(config.Agents); err != nil {
+		return nil, fmt.Errorf("%s: %w", config.Path, err)
 	}
 	if provider := config.Images.Provider; provider != "" {
 		if _, ok := ImageProviders[provider]; !ok {
@@ -270,6 +287,83 @@ func Load(directory string) (*Config, error) {
 		}
 	}
 	return config, nil
+}
+
+// checkAgents checks the agents: entries of config.yaml or a project's settings.
+func checkAgents(entries map[string]Agent) error {
+	for name, entry := range entries {
+		if !knownAgent(name) {
+			return fmt.Errorf("unknown agent %q under agents: use %s", name, strings.Join(agents.IDs(), ", "))
+		}
+		if err := checkEndpoint(name, entry); err != nil {
+			return err
+		}
+		if descriptor, _ := agents.Get(name); entry.Telemetry != nil && !descriptor.Telemetry {
+			return fmt.Errorf("agents.%s.telemetry: %s has no telemetry for code flower to turn off", name, descriptor.Name)
+		}
+	}
+	return nil
+}
+
+// WithProjectAgents is the config with a project's own agents: entries, from
+// its settings file (path), which take the place of config.yaml's for that
+// project. An entry that names a key or what a key is for (api_key,
+// api_key_env, api_key_file, key_proxy, provider, base_url, models) brings
+// all of these, so a project's key never goes to the endpoint config.yaml
+// names, nor config.yaml's key to the project's endpoint; a relative
+// api_key_file is next to the settings file. Its model, effort, options and
+// telemetry each replace config.yaml's.
+func (c *Config) WithProjectAgents(path string, project map[string]Agent) (*Config, error) {
+	if len(project) == 0 {
+		return c, nil
+	}
+	if err := checkAgents(project); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, entry := range project {
+		if entry.APIKey != "" {
+			if err := checkPrivate(path, "an API key"); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	merged := Config{}
+	if c != nil {
+		merged = *c
+	}
+	merged.Agents = maps.Clone(merged.Agents)
+	if merged.Agents == nil {
+		merged.Agents = map[string]Agent{}
+	}
+	for name, entry := range project {
+		combined := merged.Agents[name]
+		if entry.keyed() {
+			combined.APIKey, combined.APIKeyEnv, combined.APIKeyFile = entry.APIKey, entry.APIKeyEnv, entry.APIKeyFile
+			combined.KeyProxy = entry.KeyProxy
+			combined.Provider, combined.BaseURL, combined.Models = entry.Provider, entry.BaseURL, entry.Models
+			combined.source = path
+		}
+		if entry.Model != "" {
+			combined.Model = entry.Model
+		}
+		if entry.Effort != "" {
+			combined.Effort = entry.Effort
+		}
+		if len(entry.Options) > 0 {
+			options := maps.Clone(combined.Options)
+			if options == nil {
+				options = map[string]string{}
+			}
+			maps.Copy(options, entry.Options)
+			combined.Options = options
+		}
+		if entry.Telemetry != nil {
+			combined.Telemetry = entry.Telemetry
+		}
+		merged.Agents[name] = combined
+	}
+	return &merged, nil
 }
 
 // checkEndpoint checks an agent's provider, base_url and models against what
@@ -317,6 +411,21 @@ func (c *Config) Endpoints() map[string]Endpoint {
 		}
 	}
 	return endpoints
+}
+
+// Telemetry are the agents whose telemetry the config allows, sorted.
+func (c *Config) Telemetry() []string {
+	var allowed []string
+	if c == nil {
+		return allowed
+	}
+	for agent, entry := range c.Agents {
+		if entry.Telemetry != nil && *entry.Telemetry {
+			allowed = append(allowed, agent)
+		}
+	}
+	slices.Sort(allowed)
+	return allowed
 }
 
 func knownAgent(name string) bool {
@@ -388,7 +497,11 @@ func (c *Config) SkillFolders() (folders, missing []string) {
 // APIKey resolves the agent's API key; it is empty when none is configured.
 func (c *Config) APIKey(agent string) (string, error) {
 	entry := c.Agent(agent)
-	return c.resolveKey("agents."+agent, entry.APIKey, entry.APIKeyEnv, entry.APIKeyFile)
+	path, directory := c.Path, c.Directory
+	if entry.source != "" {
+		path, directory = entry.source, filepath.Dir(entry.source)
+	}
+	return resolveKey(path, directory, "agents."+agent, entry.APIKey, entry.APIKeyEnv, entry.APIKeyFile)
 }
 
 // APIKeys are the API keys configured for the agents, by agent.
@@ -407,6 +520,21 @@ func (c *Config) APIKeys() (map[string]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// ProjectKeys are the agents whose key, and what it is for, come from a
+// project's settings rather than config.yaml (WithProjectAgents).
+func (c *Config) ProjectKeys() map[string]bool {
+	project := map[string]bool{}
+	if c == nil {
+		return project
+	}
+	for agent, entry := range c.Agents {
+		if entry.FromProject() {
+			project[agent] = true
+		}
+	}
+	return project
 }
 
 // KeysInSandbox are the agents whose API key the config puts into the
@@ -445,7 +573,7 @@ func (c *Config) ImageGeneration() (*ImageGeneration, error) {
 	if c == nil || c.Images.Provider == "" {
 		return nil, nil
 	}
-	key, err := c.resolveKey("images", c.Images.APIKey, c.Images.APIKeyEnv, c.Images.APIKeyFile)
+	key, err := resolveKey(c.Path, c.Directory, "images", c.Images.APIKey, c.Images.APIKeyEnv, c.Images.APIKeyFile)
 	if err != nil {
 		return nil, err
 	}
@@ -456,8 +584,9 @@ func (c *Config) ImageGeneration() (*ImageGeneration, error) {
 }
 
 // resolveKey reads a key given inline, in a host environment variable, or in
-// a private file; section names the config entry in errors.
-func (c *Config) resolveKey(section, inline, variable, file string) (string, error) {
+// a private file (relative to directory); section names the entry of the file
+// at path in errors.
+func resolveKey(path, directory, section, inline, variable, file string) (string, error) {
 	given := 0
 	for _, set := range []bool{inline != "", variable != "", file != ""} {
 		if set {
@@ -466,30 +595,30 @@ func (c *Config) resolveKey(section, inline, variable, file string) (string, err
 	}
 	switch {
 	case given > 1:
-		return "", fmt.Errorf("%s: %s has more than one of api_key, api_key_env and api_key_file", c.Path, section)
+		return "", fmt.Errorf("%s: %s has more than one of api_key, api_key_env and api_key_file", path, section)
 	case inline != "":
 		return inline, nil
 	case variable != "":
 		key := strings.TrimSpace(os.Getenv(variable))
 		if key == "" {
-			return "", fmt.Errorf("%s: %s.api_key_env names %s, which is not set", c.Path, section, variable)
+			return "", fmt.Errorf("%s: %s.api_key_env names %s, which is not set", path, section, variable)
 		}
 		return key, nil
 	case file != "":
-		path := expandHome(file)
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(c.Directory, path)
+		keyFile := expandHome(file)
+		if !filepath.IsAbs(keyFile) {
+			keyFile = filepath.Join(directory, keyFile)
 		}
-		if err := checkPrivate(path, "an API key"); err != nil {
+		if err := checkPrivate(keyFile, "an API key"); err != nil {
 			return "", err
 		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(keyFile)
 		if err != nil {
-			return "", fmt.Errorf("%s: %s.api_key_file: %w", c.Path, section, err)
+			return "", fmt.Errorf("%s: %s.api_key_file: %w", path, section, err)
 		}
 		key := strings.TrimSpace(string(data))
 		if key == "" {
-			return "", fmt.Errorf("%s is empty", path)
+			return "", fmt.Errorf("%s is empty", keyFile)
 		}
 		return key, nil
 	}

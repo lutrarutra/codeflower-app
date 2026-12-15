@@ -29,9 +29,10 @@ With CODEFLOWER_IMAGE_DIR or image_dir in the config set, Podman also saves a
 copy (.tar) there, which it loads instead of downloading again where its
 storage does not last.
 
-Claude Code is not in the image, whose license does not allow passing it on:
-this also downloads the version the image needs from npm into
-` + sandbox.AgentsDirectory() + ` (set CODEFLOWER_AGENTS_DIR to keep it elsewhere).`,
+Claude Code and Antigravity are not in the image, whose terms do not allow
+passing them on: this also downloads the versions the image names (Claude Code
+from npm, Antigravity from Google) into
+` + sandbox.AgentsDirectory() + ` (set CODEFLOWER_AGENTS_DIR to keep them elsewhere).`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			image, err := imageName("", imageTag)
@@ -53,16 +54,7 @@ this also downloads the version the image needs from npm into
 			}
 			resolved, _ := sandbox.ResolveImage(image, engine.Name)
 			fmt.Fprintf(os.Stderr, "The sandbox image %s is ready.\n", resolved)
-			version, err := sandbox.ImageClaudeVersion(ctx, engine, resolved)
-			if err != nil || version == "" {
-				return err
-			}
-			directory, err := sandbox.EnsureClaude(ctx, version, os.Stderr)
-			if err != nil {
-				return fmt.Errorf("could not download Claude Code %s: %w", version, err)
-			}
-			fmt.Fprintf(os.Stderr, "Claude Code %s is ready in %s.\n", version, directory)
-			return nil
+			return sandbox.PullAgents(ctx, engine, resolved, os.Stderr)
 		},
 	}
 	defaultEngine := os.Getenv("CODEFLOWER_ENGINE")

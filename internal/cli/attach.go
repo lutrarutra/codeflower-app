@@ -44,7 +44,8 @@ OpenCode's and Codex's terminal UIs share the chat with VS Code and the
 app's page: each shows and can continue it. Claude Code's takes the chat
 over while it runs (after the chat's current turn): the page and VS Code
 follow it, and what they send is typed into it, until you quit it (~q), when
-they have the chat again. DeepSeek Harness has no terminal UI.`,
+they have the chat again. DeepSeek Harness has no terminal UI, and
+Antigravity's cannot share a chat: use it with "codeflower tui".`,
 		Example: `  codeflower attach
   codeflower attach study42 --last
   codeflower attach study42 "PCA of batch 3"

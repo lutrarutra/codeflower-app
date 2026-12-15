@@ -296,6 +296,10 @@ type preparedSandbox struct {
 	keysInSandbox map[string]bool
 	// endpoints say what the agents' keys are for (provider, base_url).
 	endpoints map[string]config.Endpoint
+	// telemetry are the agents whose telemetry the config allows.
+	telemetry []string
+	// projectKeys are the agents whose key comes from the project's settings.
+	projectKeys map[string]bool
 	// images is the image model from the config, if any.
 	images *config.ImageGeneration
 	// mcpServers are the config's MCP servers.
@@ -322,7 +326,12 @@ func (options sandboxOptions) prepare(ctx context.Context, engine sandbox.Engine
 
 // prepareWith is prepare with the mounts already chosen, e.g. a continued task's.
 func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.EngineStatus, what string, binds []sandbox.Bind) (preparedSandbox, error) {
-	apiKeys, err := options.userConfig.APIKeys()
+	// The config, with the project's own agents' settings in its place.
+	agentConfig, err := sandbox.ProjectConfig(options.userConfig, options.stateDirectory())
+	if err != nil {
+		return preparedSandbox{}, err
+	}
+	apiKeys, err := agentConfig.APIKeys()
 	if err != nil {
 		return preparedSandbox{}, err
 	}
@@ -411,7 +420,7 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 		}
 		endpoints := map[string]config.Endpoint{}
 		for _, agent := range agentsRun {
-			if endpoint, ok := options.userConfig.Endpoints()[agent]; ok {
+			if endpoint, ok := agentConfig.Endpoints()[agent]; ok {
 				endpoints[agent] = endpoint
 			}
 		}
@@ -465,7 +474,7 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 	if !options.engineArgs.IsZero() {
 		fmt.Fprintf(os.Stderr, "  engine   %s\n", options.engineArgs)
 	}
-	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: options.userConfig.KeysInSandbox(), endpoints: options.userConfig.Endpoints(),
+	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: agentConfig.KeysInSandbox(), endpoints: agentConfig.Endpoints(), telemetry: agentConfig.Telemetry(), projectKeys: agentConfig.ProjectKeys(),
 		images: images, mcpServers: mcpServers, plugins: plugins, resources: options.resources,
 		variables: options.envValues, engineArgs: options.engineArgs, jobs: jobSettings}, nil
 }
@@ -502,7 +511,9 @@ func (p preparedSandbox) worker(agent string) sandbox.Worker {
 		Isolation:         p.isolation,
 		APIKeys:           p.apiKeys,
 		KeepKeysInSandbox: p.keysInSandbox,
+		ProjectKeys:       p.projectKeys,
 		Endpoints:         p.endpoints,
+		Telemetry:         p.telemetry,
 		Images:            p.images,
 		MCPServers:        p.mcpServers,
 		Plugins:           p.plugins,

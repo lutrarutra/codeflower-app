@@ -70,6 +70,10 @@ func NewToken() string {
 // agent, which removes it from its environment again.
 const APIKeysVariable = "CODEFLOWER_API_KEYS"
 
+// TelemetryVariable carries the agents whose telemetry the config allows, as
+// a JSON list of ids.
+const TelemetryVariable = "CODEFLOWER_AGENT_TELEMETRY"
+
 // EndpointsVariable carries where the config's keys are for, as JSON by agent
 // (config.Endpoint), for the agents of many providers or with an endpoint of
 // the user's own; the bridge removes it from its environment.
@@ -125,6 +129,12 @@ type Worker struct {
 	// Endpoints say what an agent's key is for, where the agent has no one
 	// provider (the config's provider, base_url and models).
 	Endpoints map[string]config.Endpoint
+	// ProjectKeys are the agents whose key comes from the project's settings
+	// rather than config.yaml, as the worker says when it starts.
+	ProjectKeys map[string]bool
+	// Telemetry are the agents whose telemetry the config allows: the bridge
+	// turns it off for the others (TelemetryVariable).
+	Telemetry []string
 	// Images, when set, lets codeflower-sketch generate icons: the key is
 	// given in a private file for the worker's lifetime.
 	Images *config.ImageGeneration
@@ -254,7 +264,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	// Tasks, fetch runs and terminal UIs do not listen for windows.
 	listens := w.Task == "" && !w.PluginsFetch && w.TUI == ""
 	// Mounted for the engine only: VS Code lists the user's folders.
-	claude, err := w.claudeBinds(ctx)
+	downloaded, err := w.downloadedAgentBinds(ctx)
 	if err != nil {
 		return 1, err
 	}
@@ -390,6 +400,10 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	if endpoints := w.endpointsRun(); current && len(endpoints) > 0 {
 		data, _ := json.Marshal(endpoints)
 		values[EndpointsVariable] = string(data)
+	}
+	if len(w.Telemetry) > 0 {
+		data, _ := json.Marshal(w.Telemetry)
+		values[TelemetryVariable] = string(data)
 	}
 	if len(keyRoutes) > 0 {
 		keyProxyEnvironment(values, keyRoutes, keyListen)
@@ -530,7 +544,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 		})
 	}
 
-	w.Binds = append(slices.Clip(w.Binds), claude...)
+	w.Binds = append(slices.Clip(w.Binds), downloaded...)
 	code, err := w.runEngine(running, instanceID, values, port, netDirectory, keyDirectory, resources)
 	// Only causes the worker set itself are errors: the caller's interrupt or
 	// deadline (whose cause names the signal) is a normal way to stop.
@@ -617,7 +631,10 @@ func (w Worker) keyProxyRoutes(ctx context.Context) (map[string]keyRoute, bool, 
 // printKeys says, for each agent with a key or endpoint from the config,
 // where its key is.
 func (w Worker) printKeys(routes map[string]keyRoute, current bool) {
-	var kept, stored, older, keyless []string
+	// Kept and stored keys, by where they come from: config.yaml, or the
+	// project's settings.
+	var kept, stored [2][]string
+	var older, keyless []string
 	endpoints := w.endpointsRun()
 	for _, agent := range w.agentsRun() {
 		key := w.APIKeys[agent]
@@ -625,6 +642,10 @@ func (w Worker) printKeys(routes map[string]keyRoute, current bool) {
 		label := AgentLabel(agent)
 		if where := endpointLabel(endpoint); where != "" {
 			label += " (" + where + ")"
+		}
+		source := 0
+		if w.ProjectKeys[agent] {
+			source = 1
 		}
 		switch {
 		case w.PluginsFetch:
@@ -634,19 +655,21 @@ func (w Worker) printKeys(routes map[string]keyRoute, current bool) {
 			keyless = append(keyless, label)
 		case key == "":
 		case routes[agent].key != "":
-			kept = append(kept, label)
+			kept[source] = append(kept[source], label)
 		default:
 			if IsSubscriptionToken(agent, key) {
 				label += ", a subscription token"
 			}
-			stored = append(stored, label)
+			stored[source] = append(stored[source], label)
 		}
 	}
-	if len(kept) > 0 {
-		fmt.Fprintf(w.Stderr, "  api key  from the config, kept outside the sandbox, for %s\n", strings.Join(kept, ", "))
-	}
-	if len(stored) > 0 {
-		fmt.Fprintf(w.Stderr, "  api key  from the config, in the sandbox where the agent can read it, for %s\n", strings.Join(stored, "; "))
+	for source, from := range []string{"the config", "the project's settings"} {
+		if len(kept[source]) > 0 {
+			fmt.Fprintf(w.Stderr, "  api key  from %s, kept outside the sandbox, for %s\n", from, strings.Join(kept[source], ", "))
+		}
+		if len(stored[source]) > 0 {
+			fmt.Fprintf(w.Stderr, "  api key  from %s, in the sandbox where the agent can read it, for %s\n", from, strings.Join(stored[source], "; "))
+		}
 	}
 	if len(keyless) > 0 {
 		fmt.Fprintf(w.Stderr, "  endpoint from the config, without a key, for %s\n", strings.Join(keyless, ", "))

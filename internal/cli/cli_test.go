@@ -16,7 +16,7 @@ func TestATaskRequiresAKnownAgent(t *testing.T) {
 	command := taskCommand()
 	command.SetArgs([]string{"--state", t.TempDir(), "--output", t.TempDir(), "--engine", "docker", "--agent", "gemini", "do it"})
 	err := command.Execute()
-	if err == nil || err.Error() != "--agent must be one of: claude, codex, dsh, opencode" {
+	if err == nil || err.Error() != "--agent must be one of: claude, codex, dsh, opencode, antigravity" {
 		t.Fatalf("got %v", err)
 	}
 }

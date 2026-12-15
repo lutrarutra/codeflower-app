@@ -41,8 +41,8 @@ func sandboxCommand() *cobra.Command {
 		Use:   "sandbox",
 		Short: "Start a sandbox (worker) to use from VS Code or the browser",
 		Long: `Start a sandbox for a project, to work with from VS Code or the browser.
-Every agent runs in it: Claude Code, Codex, DeepSeek Harness and OpenCode;
-each chat is one agent's, chosen when it starts.
+Every agent runs in it: Claude Code, Codex, DeepSeek Harness, OpenCode and
+Antigravity; each chat is one agent's, chosen when it starts.
 
 Each folder is mounted in a subfolder named after it: data folders read-only
 in /data/input, output folders read-write in /data/output, code folders (your
@@ -104,12 +104,12 @@ To start a session with an initial task and continue it in VS Code, see
 "codeflower task".`,
 		Example: `  codeflower sandbox --input ~/data/study42 --output ~/results/study42
   codeflower sandbox --input ~/data/rna --input ~/data/atac --code ~/src/mypkg
-  codeflower sandbox --project study42 --input /data/study42
+  codeflower sandbox --create --continue study42 --input /data/study42
   codeflower sandbox --continue study42
   codeflower sandbox --continue study42 --input ~/data/study42-batch2
   codeflower sandbox --continue study42 --create --input ~/data/study42 --output ~/results/study42
   codeflower sandbox --input ~/data/study42 --skills ~/my-skills --isolate-network
-  codeflower sandbox --project study42 --input /data/study42 --forward-to "$SLURM_SUBMIT_HOST"
+  codeflower sandbox --continue study42 --forward-to "$SLURM_SUBMIT_HOST"
   codeflower sandbox --image ./codeflower-sandbox.sif --state ~/cf/study42 --bind /data/ref:/reference
   codeflower sandbox --audit 10.1038/s41586-020-2649-2 --output ~/audits`,
 		Args: cobra.NoArgs,
