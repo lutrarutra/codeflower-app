@@ -1,0 +1,61 @@
+{
+  "id": "pi",
+  "name": "Pi",
+  "description": "A minimal agent you extend with pi packages (Plugins…). Any provider with an API key, or a model on the cluster.",
+  "color": "green",
+  "icon": {
+    "file": "icon.svg"
+  },
+  "order": 70,
+  "launch": "pi-acp/dist/index.js",
+  "home": {
+    "variable": "PI_CODING_AGENT_DIR",
+    "path": "harness/pi"
+  },
+  "env": {
+    "PI_OFFLINE": "1",
+    "PI_SKIP_VERSION_CHECK": "1",
+    "PI_SELF_UPDATE_COMMAND": "echo The sandbox image sets Pi's version: a newer image brings a newer Pi"
+  },
+  "credentialVariables": [
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "GEMINI_API_KEY",
+    "OPENCODE_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "XAI_API_KEY",
+    "CODEFLOWER_PI_API_KEY"
+  ],
+  "providerHosts": [
+    "api.anthropic.com",
+    "api.openai.com",
+    "openrouter.ai",
+    "api.deepseek.com",
+    "generativelanguage.googleapis.com"
+  ],
+  "keyProxy": {
+    "providers": {
+      "anthropic": "https://api.anthropic.com",
+      "openai": "https://api.openai.com/v1",
+      "openrouter": "https://openrouter.ai/api",
+      "deepseek": "https://api.deepseek.com",
+      "google": "https://generativelanguage.googleapis.com/v1beta"
+    }
+  },
+  "endpoint": {
+    "baseURL": true,
+    "provider": true
+  },
+  "files": {
+    "settings.json": {
+      "quietStartup": true
+    }
+  },
+  "plugins": {
+    "kinds": ["npm", "github", "git", "path"],
+    "hosts": ["registry.npmjs.org", "github.com", "codeload.github.com", "api.github.com"]
+  }
+}

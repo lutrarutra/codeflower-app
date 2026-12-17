@@ -81,6 +81,8 @@ agents:
 		"agents:\n  opencode: {provider: \"open router\"}\n":                      "not a provider name",
 		"agents:\n  opencode: {base_url: https://x.example/v1, models: [\"\"]}\n": "not a model name",
 		"agents:\n  copilot: {provider: deepseek}\n":                              "Copilot knows anthropic, openai, openrouter",
+		"agents:\n  pi: {provider: mistral}\n":                                    "Pi knows anthropic, deepseek, google, openai, openrouter",
+		"agents:\n  pi: {provider: openrouter, models: [a]}\n":                    "only with base_url",
 		"agents:\n  opencode: {provider: openrouter, models: [a]}\n":              "only with base_url",
 	} {
 		write(t, directory, content, 0o600)

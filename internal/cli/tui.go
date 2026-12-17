@@ -23,7 +23,7 @@ func tuiCommand() *cobra.Command {
 		Use:   "tui",
 		Short: "Work with the agent in its own terminal UI, in a sandbox that ends with it",
 		Long: `Start a sandbox for a project and open the agent's own terminal UI in it,
-in this terminal: Claude Code's, Codex's, OpenCode's, Antigravity's or Copilot's. The sandbox ends when
+in this terminal: Claude Code's, Codex's, OpenCode's, Antigravity's, Copilot's or Pi's. The sandbox ends when
 the terminal UI does (quit it, e.g. /exit or Ctrl+C there), and nothing else
 runs: no worker for VS Code or the app's page, no port, nothing to connect to.
 

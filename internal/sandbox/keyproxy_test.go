@@ -303,6 +303,28 @@ func TestKeyProxyRoutesCopilotsProviderKeysButNotItsGitHubToken(t *testing.T) {
 	}
 }
 
+// Pi: the proxy stands for OpenRouter's /api, where its Claude models take
+// Anthropic's API and the others OpenAI's under /api/v1.
+func TestKeyProxyRoutesPisProviderKeys(t *testing.T) {
+	keys := map[string]string{"pi": "sk-provider"}
+	for provider, want := range map[string]string{
+		"anthropic":  "https://api.anthropic.com",
+		"openai":     "https://api.openai.com/v1",
+		"openrouter": "https://openrouter.ai/api",
+		"deepseek":   "https://api.deepseek.com",
+		"google":     "https://generativelanguage.googleapis.com/v1beta",
+	} {
+		routes, err := keyProxyRoutes([]string{"pi"}, keys, nil, map[string]config.Endpoint{"pi": {Provider: provider}})
+		if err != nil || routes["pi"].upstream.String() != want {
+			t.Errorf("%s: %+v, %v", provider, routes, err)
+		}
+	}
+	// Without a provider, the key's provider is unknown: no route.
+	if routes, _ := keyProxyRoutes([]string{"pi"}, keys, nil, nil); len(routes) != 0 {
+		t.Fatalf("no provider: %+v", routes)
+	}
+}
+
 func TestKeyProxyKeepsTheUpstreamsPathAndKnowsThePlaceholderElsewhere(t *testing.T) {
 	got := make(chan string, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

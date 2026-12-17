@@ -519,7 +519,7 @@ func (w Worker) storeAgentBinds(ctx context.Context, pins ImagePins) ([]Bind, er
 
 // NoAgentsHint is what pull says when it installs no agent.
 const NoAgentsHint = "No agents are installed: the sandbox image has none.\n" +
-	"To have one installed at the next start: `codeflower agents add claude` (dsh, claude, codex, opencode, copilot, antigravity).\n" +
+	"To have one installed at the next start: `codeflower agents add claude` (dsh, claude, codex, opencode, copilot, antigravity, pi).\n" +
 	"To install it now: `codeflower agents install claude`. Or press Install in a sandbox's window.\n"
 
 // pullStoreAgents installs the wanted agents' versions an image pins, as

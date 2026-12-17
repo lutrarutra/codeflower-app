@@ -19,7 +19,8 @@ func pluginsCommand() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "plugins",
 		Short: "List, add, remove and fetch the agents' own plugins in a project",
-		Long: `Each agent has plugins of its own, such as Claude Code's marketplaces. The
+		Long: `Each agent has plugins of its own, such as Claude Code's marketplaces and
+Pi's packages. The
 config's plugins: are in every project; a project adds its own, here or in
 the chat's Plugins view, and may switch the config's off.
 
@@ -34,7 +35,8 @@ isolated sandbox, which reaches only the hosts the installer needs while
 fetching. A running agent picks up changes when it restarts.`,
 		Example: `  codeflower plugins add --agent claude --project study42 marketplace:commit-commands@claude-plugins-official
   codeflower plugins fetch --agent claude --project study42
-  codeflower plugins list --agent claude --project study42`,
+  codeflower plugins list --agent claude --project study42
+  codeflower plugins add --agent pi --project study42 npm:pi-web-access@0.49.0`,
 	}
 	command.AddCommand(pluginsListCommand(), pluginsAddCommand(), pluginsRemoveCommand(), pluginsEnableCommand(true),
 		pluginsEnableCommand(false), pluginsFetchCommand())

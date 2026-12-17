@@ -1,6 +1,6 @@
 # The agents' own terminal UIs
 
-The user can work with an agent in its own terminal UI (Claude Code, Codex, OpenCode, Antigravity, Copilot) instead of, or next to, the
+The user can work with an agent in its own terminal UI (Claude Code, Codex, OpenCode, Antigravity, Copilot, Pi) instead of, or next to, the
 chat in the app's page and VS Code. There are two commands:
 
 - **`codeflower attach`** opens a chat of a running sandbox in the agent's terminal UI. The UI runs in the sandbox,
@@ -8,9 +8,9 @@ chat in the app's page and VS Code. There are two commands:
 - **`codeflower tui`** starts a sandbox that runs only the agent's terminal UI, on the user's terminal, and ends with
   it. Nothing else runs in it.
 
-DeepSeek Harness has no terminal UI, and neither command offers it. Antigravity and Copilot have only `codeflower tui`:
+DeepSeek Harness has no terminal UI, and neither command offers it. Antigravity, Copilot and Pi have only `codeflower tui`:
 their terminal UIs cannot share a chat with their ACP servers (a second Copilot process would write the same
-`session-state`), and they have no handoff yet. The user's docs are the site's guide
+`session-state`, a second pi the same session file pi-acp's pi holds), and they have no handoff yet. The user's docs are the site's guide
 (`site/src/content/docs/guides/terminal-ui.md`); this file is the design, for whoever changes it.
 
 ## `codeflower attach`

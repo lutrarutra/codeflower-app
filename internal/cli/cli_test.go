@@ -16,7 +16,7 @@ func TestATaskRequiresAKnownAgent(t *testing.T) {
 	command := taskCommand()
 	command.SetArgs([]string{"--state", t.TempDir(), "--output", t.TempDir(), "--engine", "docker", "--agent", "gemini", "do it"})
 	err := command.Execute()
-	if err == nil || err.Error() != "--agent must be one of: claude, codex, dsh, opencode, antigravity, copilot" {
+	if err == nil || err.Error() != "--agent must be one of: claude, codex, dsh, opencode, antigravity, copilot, pi" {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -50,8 +50,8 @@ func TestAskAgentAcceptsNumbersNamesAndTheDefault(t *testing.T) {
 			t.Errorf("askAgent(%q) = %q, %v; want %q", input, got, err, want)
 		}
 	}
-	if _, err := askAgent(strings.NewReader("7\n"), new(strings.Builder)); err == nil {
-		t.Error("askAgent accepted 7")
+	if _, err := askAgent(strings.NewReader("8\n"), new(strings.Builder)); err == nil {
+		t.Error("askAgent accepted 8")
 	}
 }
 

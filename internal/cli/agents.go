@@ -23,7 +23,7 @@ func agentsCommand() *cobra.Command {
 		Use:   "agents",
 		Short: "Install, list and remove the agents the sandboxes run",
 		Long: `Install, list and remove the agents the sandboxes run. The agents (dsh,
-claude, codex, opencode, copilot, antigravity) are not in the sandbox image:
+claude, codex, opencode, copilot, antigravity, pi) are not in the sandbox image:
 it names the version of each it runs, and its
 installer puts that version into the agents folder (agents_dir in the config,
 or $CODEFLOWER_AGENTS_DIR; now ` + sandbox.AgentsDirectory() + `), which every

@@ -21,7 +21,7 @@
 </p>
 
 `codeflower` starts code flower sandboxes (workers): a container with an agent (Claude Code, Codex,
-DeepSeek Harness, OpenCode, Antigravity or Copilot) that sees only the folders you give it, and that you chat with from VS Code or the
+DeepSeek Harness, OpenCode, Antigravity, Copilot or Pi) that sees only the folders you give it, and that you chat with from VS Code or the
 browser. It is a single static Go binary with a window for people who do not use a terminal and a
 command line for workstations and clusters.
 
@@ -121,7 +121,7 @@ from the list, which does not stop it.
 ### `codeflower sandbox`
 
 Starts a sandbox for a project and keeps it running until Ctrl+C or SIGTERM. Every agent runs in it:
-Claude Code, Codex, DeepSeek Harness, OpenCode, Antigravity and Copilot. Each chat is one agent's, chosen when it starts; sign in
+Claude Code, Codex, DeepSeek Harness, OpenCode, Antigravity, Copilot and Pi. Each chat is one agent's, chosen when it starts; sign in
 to the agents from VS Code's Agents node or the page's Manage view.
 
 ```sh
@@ -162,7 +162,7 @@ codeflower run --agent codex --input ~/data/study42 --output ~/results/study42 \
 
 Like `codeflower sandbox`, with the same flags, but sends the task (the argument, `-` for standard input, or
 `--prompt FILE`) as the first prompt of a new chat with the agent `--agent` names (`claude`, `codex`, `dsh`,
-`opencode`, `antigravity` or `copilot`; asked for on a terminal). Connect from VS Code or the page to follow it,
+`opencode`, `antigravity`, `copilot` or `pi`; asked for on a terminal). Connect from VS Code or the page to follow it,
 answer its questions and continue the chat. If the project is not signed in yet, the task waits until
 you connect and sign in.
 
@@ -222,7 +222,7 @@ agents you installed or listed under `install_agents`.
 
 ### `codeflower agents`
 
-The image carries no agents: DeepSeek Harness, Claude Code, Codex, OpenCode, Copilot and Antigravity are
+The image carries no agents: DeepSeek Harness, Claude Code, Codex, OpenCode, Copilot, Antigravity and Pi are
 installed once per machine into the agents folder (`agents_dir`, `$CODEFLOWER_AGENTS_DIR`, default `~/codeflower/agents`),
 which sandboxes mount read-only. `codeflower agents install claude` downloads one now, `add` lists it under
 `install_agents` for the next start or `pull`, `remove` deletes every version of it and takes it off the
@@ -286,7 +286,7 @@ projects_dir: ~/codeflower/projects   # --projects-dir
 env_dir: /scratch/$USER/codeflower    # --env-dir (default: unset, in the project)
 image_dir: /shared/$USER/images   # $CODEFLOWER_IMAGE_DIR (default ~/codeflower/images); set, Podman also keeps a .tar copy here
 skills: [~/more-skills]    # more skills folders to mount in every sandbox
-agents:                    # claude, codex, dsh, opencode, antigravity or copilot
+agents:                    # claude, codex, dsh, opencode, antigravity, copilot or pi
   claude:
     model: opus            # for `codeflower task`, unless --model is given
     effort: high           # likewise --effort
@@ -303,7 +303,10 @@ agents:                    # claude, codex, dsh, opencode, antigravity or copilo
     telemetry: true                           # optional: code flower turns its telemetry off otherwise
   copilot:
     api_key_env: COPILOT_GITHUB_TOKEN         # a fine-grained GitHub token (Copilot Requests); in the sandbox
-# dsh, OpenCode or Copilot on an OpenAI-compatible endpoint of your own (vLLM, Open WebUI, LiteLLM):
+  pi:
+    provider: openrouter                      # anthropic, openai, openrouter, deepseek or google
+    api_key_env: OPENROUTER_API_KEY
+# dsh, OpenCode, Copilot or Pi on an OpenAI-compatible endpoint of your own (vLLM, Open WebUI, LiteLLM):
 #  dsh:
 #    base_url: https://llm.example.org/v1
 #    models: [qwen3-coder-30b]                # optional: else those its /models lists
@@ -484,10 +487,16 @@ runs inside the sandbox and stores the login in the project:
   individual plans may use your chats to train models unless you opt out in your GitHub settings.
   code flower turns its client telemetry off (`agents.copilot.telemetry: true` leaves it on) and
   starts it without syncing chats to GitHub (`remoteExport` in `harness/copilot/settings.json`).
+- Pi: a terminal into the sandbox opens pi, where `/login` adds a key for any of its providers or signs
+  in with an account (ChatGPT, Copilot, Google, xAI and others). An account uses your subscription in
+  a tool its provider may not allow: check the provider's terms first, or use an API key. Its
+  packages (extensions, skills, prompts) are plugins: add them pinned in the Plugins view, or with
+  `plugins: {pi: [...]}` in the config.
 
 Or set an API key in [Settings](#settings) (for OpenCode with the key's `provider`; for Copilot a
 fine-grained GitHub token, or with `provider` `openai`, `anthropic`, `openrouter` or a `base_url` a
-key for those models, offered next to GitHub's). The sandbox needs internet access for sign-in and model
+key for those models, offered next to GitHub's; for Pi with `provider` `anthropic`, `openai`,
+`openrouter`, `deepseek`, `google` or a `base_url`). The sandbox needs internet access for sign-in and model
 calls (with `--isolate-network`, through the app, and the node's `HTTPS_PROXY` if it has one).
 Anthropic does not permit third-party products to offer Claude.ai login, but does not prevent users
 from signing in to the unmodified Claude Code binary with their own subscription; whether using it

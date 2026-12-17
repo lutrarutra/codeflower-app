@@ -71,10 +71,12 @@ type Agent struct {
 	// Provider: for OpenCode, which of its providers the key is for, by
 	// OpenCode's name (openrouter, anthropic, openai, deepseek, opencode, …), or
 	// a name of your own with base_url. For Copilot: openai, anthropic or
-	// openrouter, whose models it offers next to GitHub's.
+	// openrouter, whose models it offers next to GitHub's. For Pi: anthropic,
+	// openai, openrouter, deepseek or google (a key of another provider goes
+	// into pi itself: Sign in…), or a name of your own with base_url.
 	Provider string `yaml:"provider"`
 	// BaseURL: an OpenAI-compatible endpoint of your own (vLLM, Open WebUI,
-	// LiteLLM, …), for dsh, OpenCode and Copilot, such as https://llm.example.org/v1.
+	// LiteLLM, …), for dsh, OpenCode, Copilot and Pi, such as https://llm.example.org/v1.
 	// The key, if any, is for it.
 	BaseURL string `yaml:"base_url"`
 	// Models: the endpoint's models to offer; without them, those its
@@ -221,7 +223,7 @@ type Config struct {
 	// login and compute nodes share.
 	AgentsDir string `yaml:"agents_dir"`
 	// InstallAgents: the agents to install with the image, by id (dsh,
-	// claude, codex, opencode, copilot, antigravity): `codeflower
+	// claude, codex, opencode, copilot, antigravity, pi): `codeflower
 	// pull` and each sandbox's start install the version the image needs,
 	// as they do for every agent already in agents_dir. `codeflower agents
 	// add` and `remove` change this list.
@@ -404,8 +406,10 @@ func checkEndpoint(name string, entry Agent) error {
 	if entry.Provider != "" && !providerName.MatchString(entry.Provider) {
 		return fmt.Errorf("agents.%s.provider: %q is not a provider name (letters, digits, - and _)", name, entry.Provider)
 	}
-	if name == "copilot" && entry.Provider != "" && entry.BaseURL == "" && descriptor.KeyProxy.Providers[entry.Provider] == "" {
-		return fmt.Errorf("agents.%s.provider: Copilot knows %s; another provider needs its base_url", name,
+	// Copilot and Pi take a provider by its key alone only where the key proxy
+	// knows its address; another needs its base_url.
+	if (name == "copilot" || name == "pi") && entry.Provider != "" && entry.BaseURL == "" && descriptor.KeyProxy.Providers[entry.Provider] == "" {
+		return fmt.Errorf("agents.%s.provider: %s knows %s; another provider needs its base_url", name, descriptor.Name,
 			strings.Join(slices.Sorted(maps.Keys(descriptor.KeyProxy.Providers)), ", "))
 	}
 	if entry.BaseURL != "" {

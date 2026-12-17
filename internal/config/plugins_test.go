@@ -43,12 +43,18 @@ plugins:
 	if len(entries) != 2 || entries[1].Source != "github:org/mine" || entries[1].IsEnabled() || !entries[0].IsEnabled() {
 		t.Fatalf("got %+v", entries)
 	}
+	// Pi's packages: from npm, GitHub, git or a folder.
+	write(t, directory, "plugins:\n  pi:\n    - source: npm:pi-web-access@0.49.0\n    - source: github:someone/pi-tools#v2\n", 0o644)
+	if loaded, err = Load(directory); err != nil || len(loaded.AgentPlugins("pi")) != 2 {
+		t.Fatalf("pi: %v", err)
+	}
 	for content, want := range map[string]string{
 		"plugins:\n  gemini: [{source: 'github:a/b'}]\n":                         "unknown agent",
 		"plugins:\n  claude: [{source: 'npm:x@1'}]\n":                            "not npm:",
 		"plugins:\n  claude: [{source: 'nonsense'}]\n":                           "plugin source starts with",
 		"plugins:\n  claude: [{source: 'github:a/b'}, {source: 'github:A/B'}]\n": "listed twice",
 		"plugins:\n  codex: [{source: 'github:a/b'}]\n":                          "no plugins in code flower yet",
+		"plugins:\n  pi: [{source: 'marketplace:x@y'}]\n":                        "not marketplace:",
 	} {
 		directory := t.TempDir()
 		write(t, directory, content, 0o600)
