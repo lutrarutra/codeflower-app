@@ -38,6 +38,11 @@ func OpenProject(state, envDir string) (Project, error) {
 	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
 		absolute = resolved
 	}
+	// A project an import is still making is not one yet; one an import
+	// left half made can be removed, copied or exported.
+	if running, _, _ := importRunning(absolute); running {
+		return Project{}, CheckNotImporting(absolute)
+	}
 	if !IsProject(absolute) {
 		return Project{}, fmt.Errorf("no project in %s", absolute)
 	}

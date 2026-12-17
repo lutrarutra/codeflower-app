@@ -61,6 +61,9 @@ func (options *sandboxOptions) continueProject(argument string, create bool) (se
 	project, err := sandbox.OpenProject(options.stateDirectory(), "")
 	if err != nil {
 		state := options.stateDirectory()
+		if err := sandbox.CheckNotImporting(absolutePath(state)); err != nil {
+			return settings, false, err
+		}
 		switch {
 		case create && emptyOrMissing(state):
 			fmt.Fprintf(os.Stderr, "codeflower: no project in %s yet: starting a new one\n", state)

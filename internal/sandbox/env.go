@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"codeflower-app/internal/agents"
@@ -64,6 +65,8 @@ type WorkerSettings struct {
 	AdvertiseHost string
 	Port          int
 	HostState     string
+	// ProjectsDir is Worker.ProjectsDir.
+	ProjectsDir string
 	// HostWorkspace is the workspace folder, when it is not in HostState.
 	HostWorkspace string
 	Engine        string
@@ -97,6 +100,12 @@ func WorkerEnvironment(settings WorkerSettings) map[string]string {
 	values["CODEFLOWER_APP_PID"] = itoa(settings.AppPID)
 	// Shown in VS Code next to the worker.
 	values["CODEFLOWER_HOST_STATE"] = settings.HostState
+	// What the user's codeflower commands call the project, for the agent to
+	// give them (`codeflower projects export ARG`).
+	if settings.HostState != "" {
+		values["CODEFLOWER_PROJECT"] = filepath.Base(settings.HostState)
+		values["CODEFLOWER_PROJECT_ARG"] = ProjectArgument(settings.HostState, settings.ProjectsDir)
+	}
 	// The workspace's own folder, when it is not HostState/workspace.
 	if settings.HostWorkspace != "" {
 		values["CODEFLOWER_HOST_WORKSPACE"] = settings.HostWorkspace
@@ -113,4 +122,14 @@ func WorkerEnvironment(settings WorkerSettings) map[string]string {
 		values["CODEFLOWER_SLURM_JOB_ID"] = settings.SlurmJobID
 	}
 	return values
+}
+
+// ProjectArgument is what `codeflower projects` commands take for the
+// project in state: its name when it is in projectsDir (the folder they list
+// without --projects-dir), else its folder.
+func ProjectArgument(state, projectsDir string) string {
+	if projectsDir != "" && sameFolder(filepath.Dir(state), projectsDir) {
+		return filepath.Base(state)
+	}
+	return state
 }

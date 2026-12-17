@@ -285,6 +285,8 @@ type preparedSandbox struct {
 	engine sandbox.EngineStatus
 	image  string
 	state  string
+	// projectsDir is the folder `codeflower projects` lists by default.
+	projectsDir string
 	// env is the project's env folder (--env-dir), or "".
 	env string
 	// workspace is the project's workspace folder (--workspace-dir), or "".
@@ -479,7 +481,8 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 	}
 	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: agentConfig.KeysInSandbox(), endpoints: agentConfig.Endpoints(), telemetry: agentConfig.Telemetry(), noChatMessages: agentConfig.ChatMessagesOff(), projectKeys: agentConfig.ProjectKeys(),
 		images: images, mcpServers: mcpServers, plugins: plugins, resources: options.resources,
-		variables: options.envValues, engineArgs: options.engineArgs, jobs: jobSettings}, nil
+		variables: options.envValues, engineArgs: options.engineArgs, jobs: jobSettings,
+		projectsDir: projectsDirectory(options.userConfig)}, nil
 }
 
 // withIcons adds the icon gallery's mount, unless it is off or already there
@@ -508,6 +511,7 @@ func (p preparedSandbox) worker(agent string) sandbox.Worker {
 		Engine:            p.engine,
 		Image:             p.image,
 		State:             p.state,
+		ProjectsDir:       p.projectsDir,
 		Env:               p.env,
 		Workspace:         p.workspace,
 		Binds:             p.binds,

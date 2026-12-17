@@ -94,6 +94,10 @@ type Worker struct {
 	Image  string
 	// State is the prepared, absolute project directory.
 	State string
+	// ProjectsDir is the folder `codeflower projects` lists without
+	// --projects-dir: a project in it is named by its name, others by their
+	// folder (CODEFLOWER_PROJECT_ARG).
+	ProjectsDir string
 	// Env, when set, is the project's prepared env folder (PrepareEnv),
 	// mounted over the project's software environment and caches.
 	Env string
@@ -395,6 +399,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 		AdvertiseHost: advertise,
 		Port:          port,
 		HostState:     w.State,
+		ProjectsDir:   w.ProjectsDir,
 		HostWorkspace: w.Workspace,
 		Engine:        w.Engine.Name,
 		SlurmJobID:    os.Getenv("SLURM_JOB_ID"),

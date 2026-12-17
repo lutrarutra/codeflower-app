@@ -78,8 +78,18 @@ func writeOnce(path string, content []byte) error {
 }
 
 // PrepareState creates the project layout and its default files, and returns
-// the absolute project path.
+// the absolute project path. It refuses a project an import is still making,
+// or one an import left half made.
 func PrepareState(dir string) (string, error) {
+	if absolute, err := filepath.Abs(expandHome(dir)); err == nil {
+		if err := CheckNotImporting(absolute); err != nil {
+			return "", err
+		}
+	}
+	return prepareState(dir)
+}
+
+func prepareState(dir string) (string, error) {
 	state, err := privateRoot(dir, "state")
 	if err != nil {
 		return "", err

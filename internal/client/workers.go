@@ -614,7 +614,7 @@ func (s *Server) startWorker(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	run := sandbox.Worker{
 		Token:  sandbox.NewToken(),
-		Engine: engine, Image: image, State: state, Env: env, Workspace: workspace, Binds: binds,
+		Engine: engine, Image: image, State: state, ProjectsDir: s.options.ProjectsDirectory, Env: env, Workspace: workspace, Binds: binds,
 		Isolation: isolation, APIKeys: apiKeys, KeepKeysInSandbox: loaded.KeysInSandbox(), ProjectKeys: loaded.ProjectKeys(), Endpoints: loaded.Endpoints(), Telemetry: loaded.Telemetry(), Images: images, MCPServers: loaded.MCPServers(),
 		Plugins: loaded.AllPlugins(), Jobs: jobSettings, NoChatMessages: loaded.ChatMessagesOff(),
 	}

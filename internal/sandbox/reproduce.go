@@ -202,33 +202,53 @@ func (r Reproduction) runPhase(ctx context.Context, phase, state string, binds [
 		spec.noNetwork = true
 		values["CODEFLOWER_NETWORK"] = "isolated"
 	default:
-		problem := IsolationProblem(r.Engine.Name)
-		if problem == nil && r.Engine.Name == EngineApptainer {
-			problem = apptainerAllowsIsolation(ctx, r.Engine.Executable, r.Image)
-		}
-		if problem != nil {
-			warnings = append(warnings, "The environment was restored with an unrestricted network ("+problem.Error()+").")
-			break
-		}
-		directory, err := newNetDirectory(randomID())
+		cleanup, warning, err := restoreNetwork(ctx, r.Engine, r.Image, &spec, r.Log)
 		if err != nil {
 			return 1, warnings, err
 		}
-		defer os.RemoveAll(directory)
-		list := newAllowlist("", RestoreHosts, r.Log)
-		list.purpose = "restore the environment"
-		gateway, err := startGateway(directory, "", list, r.Log)
-		if err != nil {
-			return 1, warnings, err
+		defer cleanup()
+		if warning != "" {
+			warnings = append(warnings, warning)
 		}
-		defer gateway.Close()
-		isolatedEnvironment(values)
-		delete(values, "CODEFLOWER_LISTEN_SOCKET")
-		delete(values, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
-		spec.netDirectory = directory
 	}
 	code, err := runContainer(ctx, r.Engine, spec)
 	return code, warnings, err
+}
+
+// restoreNetwork lets a container that restores an environment reach only
+// the package indexes (RestoreHosts), through the egress gateway, where the
+// engine can restrict it; elsewhere (Docker and Podman on macOS and Windows)
+// the network stays open, which the warning says. cleanup stops the gateway.
+func restoreNetwork(ctx context.Context, engine EngineStatus, image string, spec *containerSpec, log func(string)) (cleanup func(), warning string, err error) {
+	if log == nil {
+		log = func(string) {}
+	}
+	problem := IsolationProblem(engine.Name)
+	if problem == nil && engine.Name == EngineApptainer {
+		problem = apptainerAllowsIsolation(ctx, engine.Executable, image)
+	}
+	if problem != nil {
+		return func() {}, "The environment was restored with an unrestricted network (" + problem.Error() + ").", nil
+	}
+	directory, err := newNetDirectory(randomID())
+	if err != nil {
+		return nil, "", err
+	}
+	list := newAllowlist("", RestoreHosts, log)
+	list.purpose = "restore the environment"
+	gateway, err := startGateway(directory, "", list, log)
+	if err != nil {
+		os.RemoveAll(directory)
+		return nil, "", err
+	}
+	isolatedEnvironment(spec.env)
+	delete(spec.env, "CODEFLOWER_LISTEN_SOCKET")
+	delete(spec.env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+	spec.netDirectory = directory
+	return func() {
+		gateway.Close()
+		os.RemoveAll(directory)
+	}, "", nil
 }
 
 // containerSpec is a container that runs a command of the image instead of

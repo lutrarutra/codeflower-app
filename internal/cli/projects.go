@@ -78,6 +78,9 @@ func (options projectsOptions) open(argument string) (sandbox.Project, error) {
 	}
 	project, err := sandbox.OpenProject(path, options.envDirOf(path))
 	if err != nil {
+		if err := sandbox.CheckNotImporting(path); err != nil {
+			return project, err
+		}
 		if name, _ := projectArgument(argument); name != "" {
 			return project, fmt.Errorf("no project %s in %s; see `codeflower projects list`", name, options.projectsDir)
 		}
@@ -106,8 +109,8 @@ func projectsCommand() *cobra.Command {
 	var options projectsOptions
 	command := &cobra.Command{
 		Use:   "projects",
-		Short: "List, show, copy, move or remove projects",
-		Long: `List, show, copy, move or remove projects.
+		Short: "List, show, copy, move, remove, export or import projects",
+		Long: `List, show, copy, move, remove, export or import projects.
 
 A project holds a sandbox's chats, agent logins, workspace and tasks, in a
 folder in the projects directory (--projects-dir, or projects_dir in the
@@ -117,13 +120,18 @@ for "codeflower sandbox --continue") and its allowlist
 folder elsewhere (--env-dir). Copying, moving and removing a project take
 all of these along, and refuse while a sandbox uses the project.
 
+Export and import move a project to another computer: its code and the
+recipe of its environments, without sign-ins, keys or chats.
+
 Commands take a project's name, or the path of a project folder elsewhere.`,
 		Example: `  codeflower projects list
   codeflower projects show study42
   codeflower projects copy study42 study42-v2
   codeflower projects move study42 /scratch/me/study42
   codeflower projects move-workspace study42 /groups/lab/me/workspaces
-  codeflower projects remove study42-v2`,
+  codeflower projects remove study42-v2
+  codeflower projects export study42 --with-results
+  codeflower projects import study42-20261216.codeflower.tar.gz`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			return command.Help()
@@ -132,6 +140,7 @@ Commands take a project's name, or the path of a project folder elsewhere.`,
 	for _, sub := range []*cobra.Command{
 		projectsListCommand(&options), projectsShowCommand(&options), projectsCopyCommand(&options),
 		projectsMoveCommand(&options), projectsMoveWorkspaceCommand(&options), projectsRemoveCommand(&options),
+		projectsExportCommand(&options), projectsImportCommand(&options),
 	} {
 		command.AddCommand(sub)
 	}
