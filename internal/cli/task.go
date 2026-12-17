@@ -32,6 +32,8 @@ type taskFlags struct {
 	timeout      time.Duration
 	wrapUp       time.Duration
 	rounds       int
+	verify       string
+	nativeGoal   bool
 	model        string
 	effort       string
 	outputMode   string
@@ -59,12 +61,23 @@ without VS Code, until it is done: for example as a batch job. TASK is the
 request in plain words, or - to read it from standard input; --prompt FILE
 reads it from a Markdown file instead.
 
-The agent gets the task as its goal (Claude Code's and Codex's /goal) and
-instructions that nobody is there to answer questions. It works until it
-judges the task done, or for at most --max-rounds rounds. Its results go to
-the first --output folder, with a storyteller report, report.html, that it
-builds as it goes (leave it out with --skip-report). Progress is printed as
-the agent works.
+The agent gets the task and instructions that nobody is there to answer
+questions. Each time it stops, a fresh session of the same agent checks the
+work: it gets the task, the agent's last message and the output folder,
+looks at the results and may run commands, but must not change the output or
+code folders (a check that does is done again, and does not count twice).
+When something is missing, the agent is sent back to work with what the check
+found, for at most --max-rounds rounds. The task ends as done only when the
+check finds it so, and as impossible only when the agent says so and the
+check agrees. Each round thus costs about two sessions of the agent;
+--verify self asks the agent that did the work instead. --native-goal also
+gives the task to the agent as its own /goal (Claude Code, Codex, Copilot,
+OpenCode, Antigravity), which keeps it working longer within a round; the
+check still decides.
+
+The results go to the first --output folder, with a storyteller report,
+report.html, that the agent builds as it goes (leave it out with
+--skip-report). Progress is printed as the agent works.
 
 When the rounds run out, or shortly before --timeout (a tenth of it, between
 2 and 15 minutes), the agent is told to stop starting new work and to write up
@@ -78,7 +91,9 @@ agent is told so and picks up where it stopped; after it was done, it checks
 its work again. FOLLOW_UP (or - to read it from standard input) asks for more
 work in the same task; --prompt FILE reads it from a Markdown file. A continued task keeps its project, agent, folders,
 network and report; each run gets its own --max-rounds and --timeout, and
-may choose another --model, --effort, --option, --engine or --image.
+may choose another --model, --effort, --option, --verify, --native-goal,
+--engine or --image. A continued task that was not done is told what the last
+check found.
 
 --model and --effort choose among what the agent offers, e.g. opus or
 claude-opus-5 and high for Claude Code, gpt-6.1-sol and xhigh for Codex;
@@ -95,8 +110,8 @@ need sign-in beforehand; use "codeflower sandbox" once and sign in there.
 The run is a session of the project, so VS Code lists it afterwards and can
 continue it.
 
-Exit status: 0 done, 2 not done (the agent judged it impossible, it ran out
-of rounds or time, or the report failed its check), 3 not signed in, 130
+Exit status: 0 done, 2 not done (impossible, out of rounds or time, or the
+report failed its check), 3 not signed in, 130
 interrupted or timed out, 1 other errors.`,
 		Example: `  codeflower task --agent claude --input ~/data/study42 --output ~/results/study42 \
     "Cluster the cells and annotate the cell types"
@@ -129,6 +144,9 @@ interrupted or timed out, 1 other errors.`,
 			if flags.rounds < 1 {
 				return fmt.Errorf("--max-rounds must be at least 1")
 			}
+			if flags.verify != "agent" && flags.verify != "self" {
+				return fmt.Errorf("--verify must be agent or self, not %q", flags.verify)
+			}
 			settings, err := parseSettings(flags.optionValues)
 			if err != nil {
 				return err
@@ -152,6 +170,10 @@ interrupted or timed out, 1 other errors.`,
 	_ = command.Flags().MarkHidden("wrap-up")
 	command.Flags().IntVar(&flags.rounds, "max-rounds", defaultRounds,
 		"how often the agent is sent back to work when it has not finished (a continued task: the same as before)")
+	command.Flags().StringVar(&flags.verify, "verify", "agent",
+		"who decides whether the task is done: agent (a fresh session of the agent checks the work) or self (the agent that did it)")
+	command.Flags().BoolVar(&flags.nativeGoal, "native-goal", false,
+		"also give the task to the agent as its own /goal, where it has one")
 	command.Flags().StringVar(&flags.outputMode, "output-mode", "auto",
 		"task output: auto (attached in a terminal, raw when redirected), raw, or attached")
 	command.Flags().StringVar(&flags.model, "model", "", "the agent's model, e.g. opus, sonnet or claude-opus-5 (default: the agent's)")
@@ -197,6 +219,8 @@ func startTask(command *cobra.Command, options *sandboxOptions, flags taskFlags,
 		Output:     output.Target,
 		Report:     !flags.skipReport,
 		MaxRounds:  flags.rounds,
+		Verify:     flags.verify,
+		NativeGoal: flags.nativeGoal,
 		Model:      strings.TrimSpace(model),
 		Effort:     strings.TrimSpace(effort),
 		Options:    settings,
@@ -315,6 +339,12 @@ func continueTask(command *cobra.Command, options *sandboxOptions, flags taskFla
 	}
 	if command.Flags().Changed("max-rounds") {
 		attempt.MaxRounds = flags.rounds
+	}
+	if command.Flags().Changed("verify") {
+		attempt.Verify = flags.verify
+	}
+	if command.Flags().Changed("native-goal") {
+		attempt.NativeGoal = &flags.nativeGoal
 	}
 	if len(settings) > 0 {
 		attempt.Options = maps.Clone(task.Options)
@@ -900,6 +930,9 @@ func printTaskResult(out io.Writer, result sandbox.TaskResult, prepared prepared
 			fmt.Fprintf(out, "  report   %s (storyteller check failed: %s)\n", where, report.Check)
 		}
 	}
+	if line := lastCheck(result.Verdicts); line != "" {
+		fmt.Fprintf(out, "  check    %s\n", line)
+	}
 	if result.SessionKey != "" {
 		fmt.Fprintf(out, "  session  %s: open the project's sessions in VS Code to read or continue it\n", result.SessionKey)
 	}
@@ -940,4 +973,26 @@ func plural(count int, word string) string {
 		return word
 	}
 	return word + "s"
+}
+
+// lastCheck is one line on the last round's check, when it found something
+// to say beyond the result's message: the files it changed, or that it gave
+// no verdict.
+func lastCheck(verdicts []sandbox.TaskVerdict) string {
+	if len(verdicts) == 0 {
+		return ""
+	}
+	last := verdicts[len(verdicts)-1]
+	switch {
+	case len(last.Changed) > 0:
+		return fmt.Sprintf("round %d: the check changed %d %s, so it did not count: %s", last.Round, len(last.Changed),
+			plural(len(last.Changed), "file"), strings.Join(last.Changed, ", "))
+	case last.TimedOut:
+		return fmt.Sprintf("round %d: the check took too long", last.Round)
+	case last.Unparsed:
+		return fmt.Sprintf("round %d: the check gave no verdict", last.Round)
+	case last.Error != "":
+		return fmt.Sprintf("round %d: %s", last.Round, last.Error)
+	}
+	return ""
 }

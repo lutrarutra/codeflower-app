@@ -20,6 +20,12 @@ type Task struct {
 	Output    string `json:"output"`
 	Report    bool   `json:"report"`
 	MaxRounds int    `json:"maxRounds"`
+	// Verify is who decides whether the task is done after each round: agent
+	// (a fresh session of the agent checks the work, the default when empty)
+	// or self (the agent that did the work says so). NativeGoal gives the
+	// task to the agent as its own /goal.
+	Verify     string `json:"verify,omitempty"`
+	NativeGoal bool   `json:"nativeGoal,omitempty"`
 	// Model and Effort are values of the agent's model and effort settings,
 	// e.g. opus and high; Options sets other settings by their id.
 	Model     string            `json:"model,omitempty"`
@@ -78,6 +84,9 @@ type TaskAttempt struct {
 	Model     string            `json:"model,omitempty"`
 	Effort    string            `json:"effort,omitempty"`
 	Options   map[string]string `json:"options,omitempty"`
+	// Verify and NativeGoal, when set, replace the task's for this run.
+	Verify     string `json:"verify,omitempty"`
+	NativeGoal *bool  `json:"nativeGoal,omitempty"`
 	// WrapUpAt is when the agent is told to write up what it has, before
 	// --timeout stops the run.
 	WrapUpAt  string `json:"wrapUpAt,omitempty"`
@@ -103,6 +112,31 @@ type TaskResult struct {
 	Continuation *TaskContinuation `json:"continuation,omitempty"`
 	// WrapUp is set when the agent was told to write up what it had.
 	WrapUp *TaskWrapUp `json:"wrapUp,omitempty"`
+	// Verdicts are the checks after each round, with verify agent.
+	Verdicts []TaskVerdict `json:"verdicts,omitempty"`
+}
+
+// TaskVerdict is what the check after a round found.
+type TaskVerdict struct {
+	Round int `json:"round"`
+	// Status is met, not_met or impossible.
+	Status string `json:"status"`
+	// By is what decided: verifier (a session of the agent), report (the
+	// report was missing or failed its check), changed (the check changed
+	// files, so it did not count) or error.
+	By string `json:"by"`
+	// Findings are what the check said after its verdict: what is missing,
+	// when the task is not done.
+	Findings string `json:"findings,omitempty"`
+	// Claim is the agent's reason why the task cannot be done, if it gave one.
+	Claim string `json:"claim,omitempty"`
+	// SessionKeys are the check's sessions, children of the task's session.
+	SessionKeys []string `json:"sessionKeys,omitempty"`
+	// Changed are the files a check changed.
+	Changed  []string `json:"changed,omitempty"`
+	TimedOut bool     `json:"timedOut,omitempty"`
+	Unparsed bool     `json:"unparsed,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 // TaskContinuation is how an attempt went on from the one before.

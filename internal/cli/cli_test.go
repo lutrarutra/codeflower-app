@@ -127,6 +127,7 @@ func TestTaskChecksItsArguments(t *testing.T) {
 		"the task is empty":      {"--agent", "claude", "--output", output, "  "},
 		"--output is required":   {"--agent", "claude", "Cluster the cells"},
 		"--max-rounds must be":   {"--agent", "claude", "--output", output, "--max-rounds", "0", "x"},
+		"--verify must be agent": {"--agent", "claude", "--output", output, "--verify", "judge", "x"},
 		"--timeout must not be":  {"--agent", "claude", "--output", output, "--timeout", "-1m", "x"},
 		"--output-mode must be":  {"--agent", "claude", "--output", output, "--output-mode", "pretty", "x"},
 		"--agent must be one of": {"--agent", "gemini", "--output", output, "x"},
@@ -380,6 +381,25 @@ func TestContinuingATaskChecksItsArguments(t *testing.T) {
 		command.SetErr(new(strings.Builder))
 		if err := command.Execute(); err == nil || !strings.Contains(err.Error(), message) {
 			t.Errorf("%v: got %v, want %q", args, err, message)
+		}
+	}
+}
+
+func TestTheLastCheckIsNamedWhenItDidNotCount(t *testing.T) {
+	if got := lastCheck(nil); got != "" {
+		t.Errorf("no checks: %q", got)
+	}
+	if got := lastCheck([]sandbox.TaskVerdict{{Round: 1, Status: "met", By: "verifier"}}); got != "" {
+		t.Errorf("a check that counted: %q", got)
+	}
+	for want, verdict := range map[string]sandbox.TaskVerdict{
+		"round 2: the check changed 2 files, so it did not count: /data/output/x/a.csv, /data/code/p/b.py": {
+			Round: 2, Status: "not_met", By: "changed", Changed: []string{"/data/output/x/a.csv", "/data/code/p/b.py"}},
+		"round 1: the check took too long":   {Round: 1, Status: "not_met", TimedOut: true},
+		"round 3: the check gave no verdict": {Round: 3, Status: "not_met", Unparsed: true},
+	} {
+		if got := lastCheck([]sandbox.TaskVerdict{{Round: 0, Status: "met"}, verdict}); got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }

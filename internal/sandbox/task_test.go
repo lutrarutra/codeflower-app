@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestTasksAreWrittenPrivatelyAndTheirResultsRead(t *testing.T) {
 	}
 	binds := []Bind{{Source: "/home/u/results", Target: OutputsRoot + "/study42"}, {Source: "/gpfs/u/data", Given: "/home/u/data", Target: "/data/input/data", ReadOnly: true}}
 	task := Task{Task: "Cluster the cells", Agent: "claude", Output: OutputsRoot + "/study42", Report: true, MaxRounds: 3,
-		Model: "opus", Effort: "high", Options: map[string]string{"fast": "on"}, Mounts: TaskMounts(binds),
+		Verify: "agent", NativeGoal: true, Model: "opus", Effort: "high", Options: map[string]string{"fast": "on"}, Mounts: TaskMounts(binds),
 		Allowlist: "/home/u/allowed.txt", Engine: "auto", Image: "codeflower-sandbox:dev"}
 	if err := WriteTask(state, "abc", task); err != nil {
 		t.Fatal(err)
@@ -35,7 +36,8 @@ func TestTasksAreWrittenPrivatelyAndTheirResultsRead(t *testing.T) {
 	if n, err := NextAttempt(directory); err != nil || n != 1 {
 		t.Fatalf("the first attempt is %d, %v", n, err)
 	}
-	attempt := TaskAttempt{Attempt: 1, Progress: "json", MaxRounds: 3, WrapUpAt: "2026-10-29T12:00:00Z"}
+	off := false
+	attempt := TaskAttempt{Attempt: 1, Progress: "json", MaxRounds: 3, Verify: "self", NativeGoal: &off, WrapUpAt: "2026-10-29T12:00:00Z"}
 	if err := WriteAttempt(directory, attempt); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,10 @@ func TestTasksAreWrittenPrivatelyAndTheirResultsRead(t *testing.T) {
 	if _, err := ReadAttemptResult(directory, 1); err == nil {
 		t.Fatal("read a result the sandbox never wrote")
 	}
-	result := `{"status":"unmet","rounds":2,"attempt":1,"continuation":{"kind":"interrupted","followUp":true},"wrapUp":{"reason":"time","at":"2026-10-29T12:00:01Z"},"report":{"path":"/data/output/study42/report.html","exists":true,"checked":true},"usage":{"auth":{"kind":"subscription","plan":"max"},"limits":[{"id":"five_hour","label":"5-hour","usedPercent":25}],"costEstimate":true,"totals":{"tokens":{"totalTokens":170},"cost":{"amount":0.25,"currency":"USD"}}}}`
+	if data, _ := os.ReadFile(attemptFile); !strings.Contains(string(data), `"nativeGoal": false`) {
+		t.Fatalf("attempt.json does not turn the goal off: %s", data)
+	}
+	result := `{"status":"unmet","rounds":2,"verdicts":[{"round":1,"status":"not_met","by":"changed","findings":"- a","sessionKeys":["claude-s2","claude-s3"],"changed":["/data/output/study42/a.csv"]},{"round":2,"status":"not_met","by":"verifier","timedOut":true}],"attempt":1,"continuation":{"kind":"interrupted","followUp":true},"wrapUp":{"reason":"time","at":"2026-10-29T12:00:01Z"},"report":{"path":"/data/output/study42/report.html","exists":true,"checked":true},"usage":{"auth":{"kind":"subscription","plan":"max"},"limits":[{"id":"five_hour","label":"5-hour","usedPercent":25}],"costEstimate":true,"totals":{"tokens":{"totalTokens":170},"cost":{"amount":0.25,"currency":"USD"}}}}`
 	if err := os.WriteFile(filepath.Join(directory, "attempts", "1", "result.json"), []byte(result), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +78,8 @@ func TestTasksAreWrittenPrivatelyAndTheirResultsRead(t *testing.T) {
 		got.Usage == nil || got.Usage.Auth.Plan != "max" || got.Usage.Totals.Tokens.Total != 170 ||
 		got.Usage.Totals.Cost == nil || got.Usage.Totals.Cost.Amount != 0.25 || got.Attempt != 1 ||
 		got.Continuation == nil || *got.Continuation != (TaskContinuation{Kind: "interrupted", FollowUp: true}) ||
-		got.WrapUp == nil || got.WrapUp.Reason != "time" {
+		got.WrapUp == nil || got.WrapUp.Reason != "time" || len(got.Verdicts) != 2 || got.Verdicts[0].By != "changed" ||
+		len(got.Verdicts[0].SessionKeys) != 2 || got.Verdicts[0].Changed[0] != "/data/output/study42/a.csv" || !got.Verdicts[1].TimedOut {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
