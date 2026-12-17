@@ -87,7 +87,9 @@ func runExport(command *cobra.Command, project sandbox.Project, args []string, o
 	ctx, stop := interruptible()
 	defer stop()
 	if options.DryRun {
-		summary, err := sandbox.ExportProject(ctx, project, io.Discard, options, report, nil)
+		progress, clear := projectProgress(os.Stderr, project.Name)
+		summary, err := sandbox.ExportProject(ctx, project, io.Discard, options, report, progress)
+		clear()
 		if err != nil {
 			return err
 		}

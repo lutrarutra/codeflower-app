@@ -28,6 +28,7 @@ func TestProgressLinesSayWhatIsLeft(t *testing.T) {
 			"1,950 of 4,112 files, 6.3 GB of 18.4 GB (34%)"},
 		{sandbox.ProgressReport{Files: 120, TotalFiles: 400, Counted: true}, "120 of 400 files (30%)"},
 		{sandbox.ProgressReport{Files: 7}, "7 files"},
+		{sandbox.ProgressReport{Elapsed: 185*time.Second + 400*time.Millisecond}, "3m5s so far"},
 	} {
 		if got := progressLine(test.report); got != test.want {
 			t.Errorf("%+v: %q, want %q", test.report, got, test.want)

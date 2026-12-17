@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -37,10 +38,15 @@ type ExportMissing struct {
 
 // workspaceMissing lists what of the workspace an export with these parts
 // leaves out: a folder whose name decides its part as one entry, other
-// files one by one. Caches are not listed.
-func workspaceMissing(root string, rules workspaceRules, included func(string) bool) ([]ExportMissing, error) {
+// files one by one. Caches are not listed. It counts the files it looks at
+// into m (when not nil): on a slow file system a big workspace takes
+// minutes.
+func workspaceMissing(ctx context.Context, root string, rules workspaceRules, included func(string) bool, m *meter) ([]ExportMissing, error) {
 	var missing []ExportMissing
 	err := filepath.WalkDir(root, func(full string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if full == root {
 				return nil
@@ -61,7 +67,11 @@ func workspaceMissing(root string, rules workspaceRules, included func(string) b
 				return filepath.SkipDir
 			}
 			// An empty folder has nothing to get back.
-			if files, bytes := folderUsage(full); files > 0 {
+			files, bytes, err := folderUsage(ctx, full, m)
+			if err != nil {
+				return err
+			}
+			if files > 0 {
 				missing = append(missing, ExportMissing{Path: relative + "/", Part: part, Reason: reason,
 					Files: files, Bytes: bytes})
 			}
@@ -74,6 +84,7 @@ func workspaceMissing(root string, rules workspaceRules, included func(string) b
 		if err != nil {
 			return err
 		}
+		m.add(info.Size())
 		part, reason := rules.fileRule(relative, info.Size())
 		if reason == reasonCache || part != partNever && included(part) {
 			return nil
@@ -84,19 +95,24 @@ func workspaceMissing(root string, rules workspaceRules, included func(string) b
 	return missing, err
 }
 
-// folderUsage counts a folder's regular files and their bytes.
-func folderUsage(folder string) (files int, bytes int64) {
-	_ = filepath.WalkDir(folder, func(_ string, entry fs.DirEntry, err error) error {
+// folderUsage counts a folder's regular files and their bytes, also into
+// m; only a stopped ctx is an error.
+func folderUsage(ctx context.Context, folder string, m *meter) (files int, bytes int64, err error) {
+	err = filepath.WalkDir(folder, func(_ string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || !entry.Type().IsRegular() {
 			return nil
 		}
 		if info, err := entry.Info(); err == nil {
 			files++
 			bytes += info.Size()
+			m.add(info.Size())
 		}
 		return nil
 	})
-	return files, bytes
+	return files, bytes, err
 }
 
 // exportNotes reads the how column of the table in the workspace's

@@ -103,6 +103,14 @@ func (m *meter) phase(doing string) {
 	m.started.Store(time.Now().UnixNano())
 }
 
+// add counts a file of size bytes looked at; m may be nil.
+func (m *meter) add(size int64) {
+	if m != nil {
+		m.files.Add(1)
+		m.bytes.Add(size)
+	}
+}
+
 // phaseOf starts counting something else whose files are known, such as
 // the originals of what was just copied.
 func (m *meter) phaseOf(doing string, files int64) {

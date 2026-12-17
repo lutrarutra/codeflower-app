@@ -661,6 +661,11 @@ func projectProgress(out *os.File, name string) (progress sandbox.Progress, clea
 // bytes done, of the total as far as counted ("≥" while counting), and the
 // speed of the bytes written.
 func progressLine(report sandbox.ProgressReport) string {
+	if report.Files == 0 && report.Bytes == 0 && report.TotalFiles == 0 {
+		// A step with nothing to count, such as a container's run: its time
+		// shows it is not stuck.
+		return report.Elapsed.Truncate(time.Second).String() + " so far"
+	}
 	of := ""
 	if report.Counted {
 		of = " of "

@@ -180,6 +180,17 @@ func ExportProject(ctx context.Context, p Project, out io.Writer, options Export
 	if options.SizeLimit <= 0 {
 		options.SizeLimit = DefaultExportSizeLimit
 	}
+	// Each step before the archive's files can take minutes on a big
+	// workspace or a slow file system: the terminal shows which one runs
+	// (counts or time), other outputs get a line as each starts.
+	m, stop := newMeter(progress)
+	defer stop()
+	step := func(doing, line string) {
+		m.phase(doing)
+		if progress == nil {
+			fmt.Fprintln(log, line)
+		}
+	}
 
 	manifest := ExportManifest{Format: ExportFormat, App: AppVersion, Created: time.Now().UTC().Format(time.RFC3339),
 		Project: p.Name, Platform: "linux/" + runtime.GOARCH, Parts: []string{PartCode}, SizeLimit: options.SizeLimit,
@@ -202,7 +213,8 @@ func ExportProject(ctx context.Context, p Project, out io.Writer, options Export
 		}
 	}
 	manifest.AgentsUsed = agentsUsed(p.State)
-	if manifest.Missing, err = exportMissing(p, settings, options); err != nil {
+	step("Looking through", "Looking through the workspace for what the export leaves out…")
+	if manifest.Missing, err = exportMissing(ctx, p, settings, options, m); err != nil {
 		return summary, err
 	}
 	if _, err := os.Stat(filepath.Join(p.workspaceRoot(), ExportNote)); err == nil {
@@ -210,7 +222,7 @@ func ExportProject(ctx context.Context, p Project, out io.Writer, options Export
 	}
 
 	if !options.DryRun {
-		refreshed, warning := refreshRecipe(ctx, p, settings, options, &manifest, log)
+		refreshed, warning := refreshRecipe(ctx, p, settings, options, &manifest, step)
 		if err := ctx.Err(); err != nil {
 			return summary, err
 		}
@@ -239,9 +251,11 @@ func ExportProject(ctx context.Context, p Project, out io.Writer, options Export
 	}
 	summary.Manifest = manifest
 
-	m, stop := newMeter(progress)
-	defer stop()
-	m.phase("Exporting")
+	if options.DryRun {
+		step("Listing", "Listing what goes where…")
+	} else {
+		step("Exporting", "Writing the archive…")
+	}
 	writer := newExportWriter(ctx, out, options.DryRun, m)
 	if err := writer.addData(ExportManifestName, manifestJSON); err != nil {
 		return summary, err
@@ -386,9 +400,9 @@ func (o ExportOptions) includes(part string) bool {
 
 // exportMissing lists what the export leaves out of the workspace and the
 // input folders, with how to get each back from the workspace's EXPORT.md.
-func exportMissing(p Project, settings Settings, options ExportOptions) ([]ExportMissing, error) {
+func exportMissing(ctx context.Context, p Project, settings Settings, options ExportOptions, m *meter) ([]ExportMissing, error) {
 	root := p.workspaceRoot()
-	missing, err := workspaceMissing(root, readWorkspaceRules(root, options.SizeLimit), options.includes)
+	missing, err := workspaceMissing(ctx, root, readWorkspaceRules(root, options.SizeLimit), options.includes, m)
 	if err != nil {
 		return nil, err
 	}
@@ -510,8 +524,8 @@ const refreshCommand = ". /opt/codeflower/lib/env-setup.sh && exec /opt/codeflow
 // of the project's image, without network or agents, when the engine has
 // that image; it never downloads one. It also records the image's identity
 // and agent pins in the manifest. It says whether it refreshed the recipe,
-// and why not when it was asked to.
-func refreshRecipe(ctx context.Context, p Project, settings Settings, options ExportOptions, manifest *ExportManifest, log io.Writer) (bool, string) {
+// and why not when it was asked to. step says what it does as it starts.
+func refreshRecipe(ctx context.Context, p Project, settings Settings, options ExportOptions, manifest *ExportManifest, step func(doing, line string)) (bool, string) {
 	requested := options.Engine
 	if requested == "" {
 		requested = settings.Engine
@@ -522,6 +536,7 @@ func refreshRecipe(ctx context.Context, p Project, settings Settings, options Ex
 		}
 		return false, "The environment's recipe was not refreshed (" + reason + "): it is as the agent last wrote it."
 	}
+	step("Looking for the image of", "Looking for the project's image…")
 	engine, err := ChooseEngine(detectEngines(ctx), requested, settings.Image)
 	if err != nil {
 		return notRefreshed(err.Error())
@@ -542,7 +557,8 @@ func refreshRecipe(ctx context.Context, p Project, settings Settings, options Ex
 	if !options.Refresh {
 		return false, ""
 	}
-	fmt.Fprintf(log, "Writing the environment's recipe with %s…\n", engine.Label)
+	step("Writing the environment's recipe of", fmt.Sprintf("Writing the environment's recipe with %s (on a big "+
+		"environment or a slow file system this takes minutes)…", engine.Label))
 	values := ContainerEnvironment()
 	values["CODEFLOWER_ENGINE"] = engine.Name
 	values["CODEFLOWER_NETWORK"] = "isolated"

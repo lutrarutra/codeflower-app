@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -297,6 +299,66 @@ func TestExportDryRunListsEverythingAndWritesNothing(t *testing.T) {
 	if _, ok := parts["secret.txt"]; ok {
 		t.Error("the dry run lists a file .codeflowerignore names")
 	}
+}
+
+func TestExportSaysWhatItDoesBeforeTheArchive(t *testing.T) {
+	noEngines(t)
+	project := exportFixture(t)
+
+	// Without a terminal, a line as each step starts.
+	var log bytes.Buffer
+	if _, err := ExportProject(context.Background(), project, io.Discard, ExportOptions{Refresh: true, SizeLimit: 1000}, &log, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Looking through the workspace", "Looking for the project's image", "Writing the archive"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log %q does not say %q", log.String(), want)
+		}
+	}
+
+	// With a terminal, the steps go to its progress line, not the log.
+	log.Reset()
+	options := ExportOptions{DryRun: true, SizeLimit: 1000}
+	if _, err := ExportProject(context.Background(), project, io.Discard, options, &log, func(ProgressReport) {}); err != nil {
+		t.Fatal(err)
+	}
+	if log.Len() != 0 {
+		t.Errorf("with progress the log has %q", log.String())
+	}
+
+	// The walk for what stays behind counts every file it looks at, left out
+	// or not, and stops with Ctrl+C.
+	root := project.workspaceRoot()
+	rules := readWorkspaceRules(root, 1000)
+	m := &meter{}
+	m.phase("Looking through")
+	if _, err := workspaceMissing(context.Background(), root, rules, options.includes, m); err != nil {
+		t.Fatal(err)
+	}
+	if files := m.files.Load(); files < int64(len(exportFixtureFiles(t, root))) {
+		t.Errorf("counted %d files, want every one", files)
+	}
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := workspaceMissing(stopped, root, rules, options.includes, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("a stopped walk: %v", err)
+	}
+}
+
+// exportFixtureFiles lists the regular files below root.
+func exportFixtureFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() {
+			files = append(files, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 func TestExportImportRoundTrip(t *testing.T) {
