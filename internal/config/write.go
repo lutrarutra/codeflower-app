@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -26,6 +27,68 @@ func SetTunnel(directory, url string, euOnly bool) error {
 		}
 		setScalar(section, "eu_only", value, "!!bool")
 	})
+}
+
+// AddInstallAgents adds agents to install_agents in config.yaml, keeping the
+// rest of the file; it says which were not there yet.
+func AddInstallAgents(directory string, ids []string) (added []string, err error) {
+	err = edit(directory, func(root *yaml.Node) {
+		list := sequenceValue(root, "install_agents")
+		for _, id := range ids {
+			if !sequenceHas(list, id) {
+				list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: id})
+				added = append(added, id)
+			}
+		}
+	})
+	return added, err
+}
+
+// RemoveInstallAgents takes agents out of install_agents in config.yaml,
+// keeping the rest of the file; it says which were there.
+func RemoveInstallAgents(directory string, ids []string) (removed []string, err error) {
+	path := filepath.Join(directory, FileName)
+	if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
+		return nil, nil
+	}
+	err = edit(directory, func(root *yaml.Node) {
+		list := sequenceValue(root, "install_agents")
+		kept := list.Content[:0]
+		for _, item := range list.Content {
+			if slices.Contains(ids, item.Value) {
+				removed = append(removed, item.Value)
+				continue
+			}
+			kept = append(kept, item)
+		}
+		list.Content = kept
+	})
+	return removed, err
+}
+
+// sequenceValue returns the list under key, creating it.
+func sequenceValue(mapping *yaml.Node, key string) *yaml.Node {
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		if mapping.Content[index].Value == key {
+			value := mapping.Content[index+1]
+			if value.Kind != yaml.SequenceNode {
+				*value = yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+			}
+			return value
+		}
+	}
+	value := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, value)
+	return value
+}
+
+func sequenceHas(list *yaml.Node, value string) bool {
+	for _, item := range list.Content {
+		if item.Value == value {
+			return true
+		}
+	}
+	return false
 }
 
 func edit(directory string, change func(root *yaml.Node)) error {

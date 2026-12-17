@@ -21,7 +21,7 @@
 </p>
 
 `codeflower` starts code flower sandboxes (workers): a container with an agent (Claude Code, Codex,
-DeepSeek Harness, OpenCode or Antigravity) that sees only the folders you give it, and that you chat with from VS Code or the
+DeepSeek Harness, OpenCode, Antigravity or Copilot) that sees only the folders you give it, and that you chat with from VS Code or the
 browser. It is a single static Go binary with a window for people who do not use a terminal and a
 command line for workstations and clusters.
 
@@ -121,7 +121,7 @@ from the list, which does not stop it.
 ### `codeflower sandbox`
 
 Starts a sandbox for a project and keeps it running until Ctrl+C or SIGTERM. Every agent runs in it:
-Claude Code, Codex, DeepSeek Harness, OpenCode and Antigravity. Each chat is one agent's, chosen when it starts; sign in
+Claude Code, Codex, DeepSeek Harness, OpenCode, Antigravity and Copilot. Each chat is one agent's, chosen when it starts; sign in
 to the agents from VS Code's Agents node or the page's Manage view.
 
 ```sh
@@ -162,7 +162,7 @@ codeflower run --agent codex --input ~/data/study42 --output ~/results/study42 \
 
 Like `codeflower sandbox`, with the same flags, but sends the task (the argument, `-` for standard input, or
 `--prompt FILE`) as the first prompt of a new chat with the agent `--agent` names (`claude`, `codex`, `dsh`,
-`opencode` or `antigravity`; asked for on a terminal). Connect from VS Code or the page to follow it,
+`opencode`, `antigravity` or `copilot`; asked for on a terminal). Connect from VS Code or the page to follow it,
 answer its questions and continue the chat. If the project is not signed in yet, the task waits until
 you connect and sign in.
 
@@ -217,7 +217,17 @@ asks for more work on the same report. The project, agent, folders and network s
 
 Downloads the sandbox image, or updates a moving tag (`latest`, `0.2`) to its newest build. The
 other commands download it on first use; on a cluster, run `codeflower pull --engine apptainer` once
-on the login node, as compute nodes often have no internet.
+on the login node, as compute nodes often have no internet. It also installs the image's versions of the
+agents you installed or listed under `install_agents`.
+
+### `codeflower agents`
+
+The image carries no agents: DeepSeek Harness, Claude Code, Codex, OpenCode, Copilot and Antigravity are
+installed once per machine into the agents folder (`agents_dir`, `$CODEFLOWER_AGENTS_DIR`, default `~/codeflower/agents`),
+which sandboxes mount read-only. `codeflower agents install claude` downloads one now, `add` lists it under
+`install_agents` for the next start or `pull`, `remove` deletes every version of it and takes it off the
+list, `list` shows the versions and which images need them, and `prune` removes old versions no kept image
+needs (`images prune` does too). A sandbox's window also has an Install button, which asks the app.
 
 ### `codeflower images`
 
@@ -226,7 +236,7 @@ needed; `codeflower images prune` removes the unused ones after asking (`--dry-r
 does not ask). Unused are releases and commits' builds older than the one the app runs, and older downloads
 a newer one of their tag replaced, unless a sandbox or container uses them or a project's saved settings, the
 window, the config or `$CODEFLOWER_IMAGE`/`$CODEFLOWER_IMAGE_TAG` choose them. With Podman, the copies saved
-in the image folder are reviewed too.
+in the image folder are reviewed too. Then it prunes agent versions as `codeflower agents prune` does.
 
 ### `codeflower check`
 
@@ -276,7 +286,7 @@ projects_dir: ~/codeflower/projects   # --projects-dir
 env_dir: /scratch/$USER/codeflower    # --env-dir (default: unset, in the project)
 image_dir: /shared/$USER/images   # $CODEFLOWER_IMAGE_DIR (default ~/codeflower/images); set, Podman also keeps a .tar copy here
 skills: [~/more-skills]    # more skills folders to mount in every sandbox
-agents:                    # claude, codex, dsh, opencode or antigravity
+agents:                    # claude, codex, dsh, opencode, antigravity or copilot
   claude:
     model: opus            # for `codeflower task`, unless --model is given
     effort: high           # likewise --effort
@@ -291,7 +301,9 @@ agents:                    # claude, codex, dsh, opencode or antigravity
   antigravity:
     api_key_env: GEMINI_API_KEY               # a Gemini API key (Google AI Studio)
     telemetry: true                           # optional: code flower turns its telemetry off otherwise
-# dsh or OpenCode on an OpenAI-compatible endpoint of your own (vLLM, Open WebUI, LiteLLM):
+  copilot:
+    api_key_env: COPILOT_GITHUB_TOKEN         # a fine-grained GitHub token (Copilot Requests); in the sandbox
+# dsh, OpenCode or Copilot on an OpenAI-compatible endpoint of your own (vLLM, Open WebUI, LiteLLM):
 #  dsh:
 #    base_url: https://llm.example.org/v1
 #    models: [qwen3-coder-30b]                # optional: else those its /models lists
@@ -466,8 +478,16 @@ runs inside the sandbox and stores the login in the project:
   UI's first start asks, with that use ticked already. code flower
   also starts it with `--disable-telemetry` (`agents.antigravity.telemetry: true` leaves that out,
   which some of its models from other makers need).
+- Copilot: a terminal into the sandbox runs `copilot login --device-code` (open the link it shows and
+  enter the code) with a GitHub account that has a Copilot plan. Its quota is the plan's monthly
+  allowance, shown with the other agents' limits. GitHub allows one person per account, and on
+  individual plans may use your chats to train models unless you opt out in your GitHub settings.
+  code flower turns its client telemetry off (`agents.copilot.telemetry: true` leaves it on) and
+  starts it without syncing chats to GitHub (`remoteExport` in `harness/copilot/settings.json`).
 
-Or set an API key in [Settings](#settings) (for OpenCode with the key's `provider`). The sandbox needs internet access for sign-in and model
+Or set an API key in [Settings](#settings) (for OpenCode with the key's `provider`; for Copilot a
+fine-grained GitHub token, or with `provider` `openai`, `anthropic`, `openrouter` or a `base_url` a
+key for those models, offered next to GitHub's). The sandbox needs internet access for sign-in and model
 calls (with `--isolate-network`, through the app, and the node's `HTTPS_PROXY` if it has one).
 Anthropic does not permit third-party products to offer Claude.ai login, but does not prevent users
 from signing in to the unmodified Claude Code binary with their own subscription; whether using it
@@ -479,7 +499,8 @@ subscription, a token from `claude setup-token` as Claude Code's key (`sk-ant-oa
 best: it is stored in the project too, but it is one long-lived token without a refresh token. A
 sign-in already in the project takes the place of a key you set later: remove
 `harness/claude/.credentials.json` (Codex: `harness/codex/auth.json`, Antigravity:
-`home/.gemini/antigravity-cli/antigravity-oauth-token`) to use the key.
+`home/.gemini/antigravity-cli/antigravity-oauth-token`, Copilot: `harness/copilot/config.json`) to use
+the key.
 
 ## Prompt injection
 
@@ -490,7 +511,7 @@ it over. Such an agent can read what its sandbox holds and send it out if the ne
   The app adds them to the agent's requests; the sandbox gets a placeholder that works only for it,
   while it runs.
 - **Inside, readable by the agent:** sign-ins (`harness/` and Antigravity's `home/.gemini/` in the project), a Claude subscription
-  token, OpenCode keys for providers other than OpenRouter, Anthropic, OpenAI, DeepSeek and OpenCode
+  token, a GitHub token for Copilot, OpenCode keys for providers other than OpenRouter, Anthropic, OpenAI, DeepSeek and OpenCode
   Zen, keys typed into an agent's own sign-in or the Manage view, and the secrets of MCP servers in
   the config. A provider's error message may quote a few characters of the key.
 - `--isolate-network` limits where the agent can send what it reads to the agent's provider, the
@@ -513,7 +534,7 @@ make app-test           # go vet and go test
 
 To work on it with the other components, clone
 [codeflower-workspace](https://github.com/lutrarutra/codeflower-workspace), which has this repo as
-the `app/` submodule; `make dev-run AGENT=claude|codex|dsh|opencode|antigravity` there starts a development worker. How the
+the `app/` submodule; `make dev-run AGENT=claude|codex|dsh|opencode|antigravity|copilot` there starts a development worker. How the
 parts fit together is in its [architecture document](https://github.com/lutrarutra/codeflower-workspace/blob/main/docs/architecture.md#how-code-flower-fits-together).
 The tests do not cover Apptainer or a cluster: try the image under Apptainer, and the connection from
 the login node to a compute node, before relying on it there.

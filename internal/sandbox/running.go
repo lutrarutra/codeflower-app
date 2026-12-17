@@ -35,6 +35,9 @@ type Running struct {
 	// computers (a cluster's) holds the runs of every one, and PID means
 	// something only on Host.
 	Host string `json:"host,omitempty"`
+	// AgentFolders are the agents' version folders it mounts from the agent
+	// store, so pruning keeps them; older apps did not record them.
+	AgentFolders []string `json:"agentFolders,omitempty"`
 }
 
 // RunningDirectory holds one file per running sandbox, in the system's config

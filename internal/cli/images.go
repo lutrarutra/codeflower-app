@@ -71,6 +71,7 @@ func (options *imagesOptions) review(command *cobra.Command) (sandbox.EngineStat
 		return sandbox.EngineStatus{}, nil, err
 	}
 	sandbox.SetImageDir(loaded.ImageDirectory())
+	sandbox.SetAgentSettings(loaded.AgentsDirectory(), loaded.InstallAgents)
 	if !command.Flags().Changed("engine") && os.Getenv("CODEFLOWER_ENGINE") == "" && loaded.Engine != "" {
 		options.engine = loaded.Engine
 	}
@@ -165,7 +166,9 @@ func imagesPruneCommand() *cobra.Command {
 		Short: "Remove the sandbox images no longer needed",
 		Long: `Remove the sandbox images no longer needed: the releases and commits' builds
 older than the one this app runs, which nothing chooses or uses (see
-"codeflower images"). It shows them and asks first, unless --yes is given.`,
+"codeflower images"), then the agent versions no kept image needs (as
+"codeflower agents prune" does). It shows them and asks first, unless --yes
+is given.`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			engine, reviews, err := options.review(command)
@@ -173,10 +176,19 @@ older than the one this app runs, which nothing chooses or uses (see
 				return err
 			}
 			out := command.OutOrStdout()
+			// Then the agent versions only the removed images needed.
+			agentsToo := func(err error) error {
+				loaded, loadErr := options.loadConfig()
+				if err != nil || loadErr != nil {
+					return errors.Join(err, loadErr)
+				}
+				fmt.Fprintln(out)
+				return pruneAgents(command, &options, loaded, engine, yes, dryRun)
+			}
 			unused := slices.DeleteFunc(reviews, func(review sandbox.ImageReview) bool { return !review.Unused })
 			if len(unused) == 0 {
 				fmt.Fprintf(out, "%s has no unused sandbox images.\n", engine.Label)
-				return nil
+				return agentsToo(nil)
 			}
 			fmt.Fprintf(out, "Unused sandbox images (%s):\n", engine.Label)
 			if err := writeImages(out, unused, false); err != nil {
@@ -185,7 +197,7 @@ older than the one this app runs, which nothing chooses or uses (see
 			size := formatSize(imagesSize(unused))
 			if dryRun {
 				fmt.Fprintf(out, "\nRemoving them would free up to %s: run without --dry-run to remove them.\n", size)
-				return nil
+				return agentsToo(nil)
 			}
 			if !yes {
 				if !interactive() {
@@ -212,7 +224,7 @@ older than the one this app runs, which nothing chooses or uses (see
 			if failed > 0 {
 				return fmt.Errorf("%d of %d images were not removed", failed, len(unused))
 			}
-			return nil
+			return agentsToo(nil)
 		},
 	}
 	options.addFlags(command)

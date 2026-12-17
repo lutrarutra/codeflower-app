@@ -264,7 +264,17 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	// Tasks, fetch runs and terminal UIs do not listen for windows.
 	listens := w.Task == "" && !w.PluginsFetch && w.TUI == ""
 	// Mounted for the engine only: VS Code lists the user's folders.
-	downloaded, err := w.downloadedAgentBinds(ctx)
+	// The agents from outside the image: the agent store, or one by one.
+	pins, err := ImageAgentPins(ctx, w.Engine, w.Image)
+	if err != nil {
+		return 1, err
+	}
+	var downloaded []Bind
+	if pins.Store {
+		downloaded, err = w.storeAgentBinds(ctx, pins)
+	} else {
+		downloaded, err = w.downloadedAgentBinds(ctx)
+	}
 	if err != nil {
 		return 1, err
 	}
@@ -490,6 +500,15 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 			defer stopJobs()
 		}
 	}
+	// Windows may install an agent while the sandbox runs (agentspool.go).
+	if pins.Store && listens {
+		stopAgents, err := w.startAgentsSpool(instanceID, values, pins)
+		if err != nil {
+			fmt.Fprintf(w.Stderr, "  agents   no installs from windows: %v\n", err)
+		} else {
+			defer stopAgents()
+		}
+	}
 	connectionFile := filepath.Join(w.State, "instances", instanceID+".json")
 	defer os.Remove(connectionFile)
 	kind := "worker"
@@ -504,6 +523,7 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 		defer register(Running{
 			ID: instanceID, ConnectionFile: connectionFile, Project: filepath.Base(w.State), State: w.State,
 			Agent: w.oneAgent(), Engine: w.Engine.Name, Image: w.Image, Kind: kind, PID: os.Getpid(), Started: time.Now(), NoTunnel: w.NoTunnel,
+			AgentFolders: pins.folders(),
 		})()
 	}
 
@@ -659,6 +679,9 @@ func (w Worker) printKeys(routes map[string]keyRoute, current bool) {
 		default:
 			if IsSubscriptionToken(agent, key) {
 				label += ", a subscription token"
+			}
+			if config.IsGitHubToken(agent, endpoint) {
+				label += ", a GitHub token"
 			}
 			stored[source] = append(stored[source], label)
 		}

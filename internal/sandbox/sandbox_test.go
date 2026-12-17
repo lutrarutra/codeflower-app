@@ -318,7 +318,7 @@ func TestDockerConfigPublishesTheInspectorOnLoopback(t *testing.T) {
 
 func TestEnvironmentKeepsToolStateInTheProject(t *testing.T) {
 	env := WorkerEnvironment(WorkerSettings{Agent: "claude", InstanceID: "id", Token: "t", Port: 1, HostState: "/home/me/p", Engine: "apptainer"})
-	for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "DSH_HOME", "VIRTUAL_ENV", "CONDA_ENVS_DIRS", "R_LIBS_USER", "RENV_PATHS_CACHE", "R_USER_CACHE_DIR", "CODEFLOWER_SESSIONS_DIR"} {
+	for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "DSH_HOME", "VIRTUAL_ENV", "CONDA_ENVS_DIRS", "R_LIBS_USER", "RENV_PATHS_CACHE", "R_USER_CACHE_DIR", "COPILOT_CACHE_HOME", "COPILOT_HOME", "CODEFLOWER_SESSIONS_DIR"} {
 		if !strings.HasPrefix(env[name], ContainerState) {
 			t.Errorf("%s = %q is outside the project", name, env[name])
 		}

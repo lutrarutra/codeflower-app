@@ -29,10 +29,11 @@ With CODEFLOWER_IMAGE_DIR or image_dir in the config set, Podman also saves a
 copy (.tar) there, which it loads instead of downloading again where its
 storage does not last.
 
-Claude Code and Antigravity are not in the image, whose terms do not allow
-passing them on: this also downloads the versions the image names (Claude Code
-from npm, Antigravity from Google) into
-` + sandbox.AgentsDirectory() + ` (set CODEFLOWER_AGENTS_DIR to keep them elsewhere).`,
+The image has no agents: they come from outside it. This also installs
+the versions the image needs of the agents install_agents in the config lists
+and of every agent already in the agents folder (` + sandbox.AgentsDirectory() + `;
+agents_dir in the config or $CODEFLOWER_AGENTS_DIR keeps them elsewhere). See
+"codeflower agents".`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			image, err := imageName("", imageTag)
@@ -45,6 +46,7 @@ from npm, Antigravity from Google) into
 			}
 			if loaded, err := config.Load(config.Directory("")); err == nil {
 				sandbox.SetImageDir(loaded.ImageDirectory())
+				sandbox.SetAgentSettings(loaded.AgentsDirectory(), loaded.InstallAgents)
 			}
 			ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()

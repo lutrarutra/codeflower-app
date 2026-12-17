@@ -514,6 +514,7 @@ func (s *Server) startWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandbox.SetImageDir(loaded.ImageDirectory())
+	sandbox.SetAgentSettings(loaded.AgentsDirectory(), loaded.InstallAgents)
 	apiKeys, err := loaded.APIKeys()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)

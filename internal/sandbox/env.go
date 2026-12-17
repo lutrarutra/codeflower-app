@@ -36,6 +36,9 @@ func ContainerEnvironment() map[string]string {
 		"R_LIBS_USER":      env + "/R/%v",
 		"RENV_PATHS_CACHE": env + "/R/renv-cache",
 		"R_USER_CACHE_DIR": cache + "/R",
+		// Copilot's cache (settings and lock files): the image's
+		// COPILOT_PKG_CACHE_HOME holds its unpacked program, read-only.
+		"COPILOT_CACHE_HOME": cache + "/copilot",
 		// No display in the sandbox: figures are written to files.
 		"MPLBACKEND": "Agg",
 		"CODEFLOWER_PREPEND_PATH": strings.Join(

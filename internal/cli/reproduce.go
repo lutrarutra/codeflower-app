@@ -100,6 +100,7 @@ pipeline failed, 130 stopped (Ctrl-C).`,
 			}
 			if loaded, err := config.Load(config.Directory("")); err == nil {
 				sandbox.SetImageDir(loaded.ImageDirectory())
+				sandbox.SetAgentSettings(loaded.AgentsDirectory(), loaded.InstallAgents)
 			}
 			if options.engine != "auto" && sandbox.EngineLabel(options.engine) == options.engine {
 				return fmt.Errorf("--engine must be auto, %s", strings.Join(sandbox.EngineNames, ", "))

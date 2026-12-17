@@ -38,15 +38,6 @@ const (
 // npmRegistry is where Claude Code is downloaded from (tests replace it).
 var npmRegistry = "https://registry.npmjs.org"
 
-// AgentsDirectory holds the agents the app downloads: $CODEFLOWER_AGENTS_DIR,
-// or ~/codeflower/agents next to the images.
-func AgentsDirectory() string {
-	if directory := os.Getenv("CODEFLOWER_AGENTS_DIR"); directory != "" {
-		return expandHome(directory)
-	}
-	return filepath.Join(filepath.Dir(ImageDirectory()), "agents")
-}
-
 // claudePlatform is the sandbox's npm platform. The engines run images of the
 // machine's own architecture, and the image is Debian (glibc).
 func claudePlatform() string {

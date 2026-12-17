@@ -52,7 +52,10 @@ type Agent struct {
 	Options map[string]string `yaml:"options"`
 	// APIKey: the agent's API key, written here. Set at most one of api_key,
 	// api_key_env and api_key_file; config.yaml must then not be readable by
-	// other users. A subscription login in the project is kept.
+	// other users. A subscription login in the project is kept. For Copilot
+	// without provider or base_url, a fine-grained GitHub token with the
+	// Copilot Requests permission (not a classic ghp_ one), which goes into
+	// the sandbox, where the agent can read it.
 	APIKey string `yaml:"api_key"`
 	// APIKeyEnv: the environment variable on this computer that holds the
 	// agent's API key.
@@ -67,17 +70,19 @@ type Agent struct {
 	KeyProxy *bool `yaml:"key_proxy"`
 	// Provider: for OpenCode, which of its providers the key is for, by
 	// OpenCode's name (openrouter, anthropic, openai, deepseek, opencode, …), or
-	// a name of your own with base_url.
+	// a name of your own with base_url. For Copilot: openai, anthropic or
+	// openrouter, whose models it offers next to GitHub's.
 	Provider string `yaml:"provider"`
 	// BaseURL: an OpenAI-compatible endpoint of your own (vLLM, Open WebUI,
-	// LiteLLM, …), for dsh and OpenCode, such as https://llm.example.org/v1.
+	// LiteLLM, …), for dsh, OpenCode and Copilot, such as https://llm.example.org/v1.
 	// The key, if any, is for it.
 	BaseURL string `yaml:"base_url"`
 	// Models: the endpoint's models to offer; without them, those its
-	// GET /models lists when the sandbox starts.
+	// GET /models lists when the sandbox starts. For Copilot also with
+	// provider: without a GitHub sign-in, new chats start on the first.
 	Models []string `yaml:"models"`
 	// Telemetry: true lets an agent that sends its maker telemetry
-	// (Antigravity) do so; code flower turns it off otherwise. Some of
+	// (Antigravity, Copilot) do so; code flower turns it off otherwise. Some of
 	// Antigravity's models from other makers need it on.
 	Telemetry *bool `yaml:"telemetry"`
 
@@ -203,6 +208,19 @@ type Config struct {
 	// downloading again, for machines whose Podman storage does not last
 	// (per job on clusters).
 	ImageDir string `yaml:"image_dir"`
+	// AgentsDir: the folder of the agents the sandboxes run from outside the
+	// image, when $CODEFLOWER_AGENTS_DIR is not set (default: agents next to
+	// the image folder, ~/codeflower/agents). Each sandbox mounts it
+	// read-only; the image's codeflower-agents installs into it (`codeflower
+	// agents install`, or Install in a window). On a cluster, a folder the
+	// login and compute nodes share.
+	AgentsDir string `yaml:"agents_dir"`
+	// InstallAgents: the agents to install with the image, by id (dsh,
+	// claude, codex, opencode, copilot, antigravity): `codeflower
+	// pull` and each sandbox's start install the version the image needs,
+	// as they do for every agent already in agents_dir. `codeflower agents
+	// add` and `remove` change this list.
+	InstallAgents []string `yaml:"install_agents"`
 	// Skills: more folders of skills, mounted read-only in every sandbox
 	// besides <config dir>/skills; relative paths are in the config directory.
 	Skills []string `yaml:"skills"`
@@ -264,6 +282,11 @@ func Load(directory string) (*Config, error) {
 	}
 	if err := checkAgents(config.Agents); err != nil {
 		return nil, fmt.Errorf("%s: %w", config.Path, err)
+	}
+	for _, name := range config.InstallAgents {
+		if !knownAgent(name) {
+			return nil, fmt.Errorf("%s: unknown agent %q under install_agents: use %s", config.Path, name, strings.Join(agents.IDs(), ", "))
+		}
 	}
 	if provider := config.Images.Provider; provider != "" {
 		if _, ok := ImageProviders[provider]; !ok {
@@ -376,6 +399,10 @@ func checkEndpoint(name string, entry Agent) error {
 	if entry.Provider != "" && !providerName.MatchString(entry.Provider) {
 		return fmt.Errorf("agents.%s.provider: %q is not a provider name (letters, digits, - and _)", name, entry.Provider)
 	}
+	if name == "copilot" && entry.Provider != "" && entry.BaseURL == "" && descriptor.KeyProxy.Providers[entry.Provider] == "" {
+		return fmt.Errorf("agents.%s.provider: Copilot knows %s; another provider needs its base_url", name,
+			strings.Join(slices.Sorted(maps.Keys(descriptor.KeyProxy.Providers)), ", "))
+	}
 	if entry.BaseURL != "" {
 		if !descriptor.Endpoint.BaseURL {
 			return fmt.Errorf("agents.%s.base_url: %s takes no endpoint of your own", name, descriptor.Name)
@@ -386,7 +413,9 @@ func checkEndpoint(name string, entry Agent) error {
 			return fmt.Errorf("agents.%s.base_url: %q is not an http(s) URL such as https://llm.example.org/v1", name, entry.BaseURL)
 		}
 	}
-	if len(entry.Models) > 0 && entry.BaseURL == "" {
+	// Copilot offers a provider's models only as listed (else all it serves),
+	// and without a GitHub sign-in its new chats start on the first.
+	if len(entry.Models) > 0 && entry.BaseURL == "" && !(name == "copilot" && entry.Provider != "") {
 		return fmt.Errorf("agents.%s.models: only with base_url", name)
 	}
 	for _, model := range entry.Models {
@@ -407,7 +436,7 @@ func (c *Config) Endpoints() map[string]Endpoint {
 	}
 	for agent, entry := range c.Agents {
 		if entry.Provider != "" || entry.BaseURL != "" {
-			endpoints[agent] = Endpoint{Provider: entry.Provider, BaseURL: strings.TrimSpace(entry.BaseURL), Models: entry.Models}
+			endpoints[agent] = entry.Endpoint()
 		}
 	}
 	return endpoints
@@ -501,7 +530,24 @@ func (c *Config) APIKey(agent string) (string, error) {
 	if entry.source != "" {
 		path, directory = entry.source, filepath.Dir(entry.source)
 	}
-	return resolveKey(path, directory, "agents."+agent, entry.APIKey, entry.APIKeyEnv, entry.APIKeyFile)
+	key, err := resolveKey(path, directory, "agents."+agent, entry.APIKey, entry.APIKeyEnv, entry.APIKeyFile)
+	if err == nil && IsGitHubToken(agent, entry.Endpoint()) && strings.HasPrefix(key, "ghp_") {
+		return "", fmt.Errorf("%s: agents.%s: Copilot does not take a classic GitHub token (ghp_): "+
+			"make a fine-grained one with the Copilot Requests permission at https://github.com/settings/personal-access-tokens/new", path, agent)
+	}
+	return key, err
+}
+
+// IsGitHubToken is whether the agent's key, with that endpoint, is a GitHub
+// token: Copilot's key when the config names no provider or base_url. It
+// goes into the sandbox, where the agent can read it.
+func IsGitHubToken(agent string, endpoint Endpoint) bool {
+	return agent == "copilot" && endpoint.Provider == "" && endpoint.BaseURL == ""
+}
+
+// Endpoint is the entry's endpoint settings.
+func (a Agent) Endpoint() Endpoint {
+	return Endpoint{Provider: a.Provider, BaseURL: strings.TrimSpace(a.BaseURL), Models: a.Models}
 }
 
 // APIKeys are the API keys configured for the agents, by agent.
@@ -643,6 +689,12 @@ func (c *Config) EnvDirectory() string {
 // ImageDirectory is image_dir, or "".
 func (c *Config) ImageDirectory() string {
 	return c.path(c.ImageDir)
+}
+
+// AgentsDirectory is agents_dir, with ~, $VARIABLES and a relative path
+// resolved; "" when unset.
+func (c *Config) AgentsDirectory() string {
+	return c.path(c.AgentsDir)
 }
 
 // path expands ~ and $VARIABLES in a folder of the config; a relative one is

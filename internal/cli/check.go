@@ -73,6 +73,7 @@ func checkCommand() *cobra.Command {
 			out := os.Stdout
 			if loaded, err := config.Load(config.Directory(configDirectory)); err == nil {
 				sandbox.SetImageDir(loaded.ImageDirectory())
+				sandbox.SetAgentSettings(loaded.AgentsDirectory(), loaded.InstallAgents)
 			}
 			image, err := imageName(image, imageTag)
 			if err != nil {

@@ -280,6 +280,29 @@ func TestKeyProxyRoutesFollowTheConfigsProviderAndEndpoint(t *testing.T) {
 	}
 }
 
+func TestKeyProxyRoutesCopilotsProviderKeysButNotItsGitHubToken(t *testing.T) {
+	keys := map[string]string{"copilot": "sk-provider"}
+	for provider, want := range map[string]string{
+		"openai":     "https://api.openai.com/v1",
+		"anthropic":  "https://api.anthropic.com",
+		"openrouter": "https://openrouter.ai/api/v1",
+	} {
+		routes, err := keyProxyRoutes([]string{"copilot"}, keys, nil, map[string]config.Endpoint{"copilot": {Provider: provider}})
+		if err != nil || routes["copilot"].upstream.String() != want {
+			t.Errorf("%s: %+v, %v", provider, routes, err)
+		}
+	}
+	routes, _ := keyProxyRoutes([]string{"copilot"}, keys, nil, map[string]config.Endpoint{"copilot": {BaseURL: "http://llm.cluster:8000/v1"}})
+	if routes["copilot"].upstream.String() != "http://llm.cluster:8000/v1" {
+		t.Fatalf("base_url: %+v", routes)
+	}
+	// A GitHub token: Copilot trades it for tokens of its own, so it goes in.
+	keys["copilot"] = "github_pat_token"
+	if routes, _ = keyProxyRoutes([]string{"copilot"}, keys, nil, nil); len(routes) != 0 {
+		t.Fatalf("token: %+v", routes)
+	}
+}
+
 func TestKeyProxyKeepsTheUpstreamsPathAndKnowsThePlaceholderElsewhere(t *testing.T) {
 	got := make(chan string, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

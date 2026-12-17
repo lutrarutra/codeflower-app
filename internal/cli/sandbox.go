@@ -41,8 +41,8 @@ func sandboxCommand() *cobra.Command {
 		Use:   "sandbox",
 		Short: "Start a sandbox (worker) to use from VS Code or the browser",
 		Long: `Start a sandbox for a project, to work with from VS Code or the browser.
-Every agent runs in it: Claude Code, Codex, DeepSeek Harness, OpenCode and
-Antigravity; each chat is one agent's, chosen when it starts.
+Every agent runs in it: Claude Code, Codex, DeepSeek Harness, OpenCode,
+Antigravity and Copilot; each chat is one agent's, chosen when it starts.
 
 Each folder is mounted in a subfolder named after it: data folders read-only
 in /data/input, output folders read-write in /data/output, code folders (your

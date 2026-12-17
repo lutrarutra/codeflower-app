@@ -80,11 +80,27 @@ agents:
 		"agents:\n  dsh: {models: [a]}\n":                                         "only with base_url",
 		"agents:\n  opencode: {provider: \"open router\"}\n":                      "not a provider name",
 		"agents:\n  opencode: {base_url: https://x.example/v1, models: [\"\"]}\n": "not a model name",
+		"agents:\n  copilot: {provider: deepseek}\n":                              "Copilot knows anthropic, openai, openrouter",
+		"agents:\n  opencode: {provider: openrouter, models: [a]}\n":              "only with base_url",
 	} {
 		write(t, directory, content, 0o600)
 		if _, err := Load(directory); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", content, err, want)
 		}
+	}
+}
+
+// Copilot's provider models: what it offers, and where new chats start
+// without a GitHub sign-in.
+func TestCopilotTakesAProvidersModels(t *testing.T) {
+	directory := t.TempDir()
+	write(t, directory, "agents:\n  copilot: {provider: openrouter, models: [openrouter/free]}\n", 0o644)
+	loaded, err := Load(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Endpoints()["copilot"]; got.Provider != "openrouter" || len(got.Models) != 1 || got.Models[0] != "openrouter/free" {
+		t.Fatalf("got %+v", got)
 	}
 }
 
@@ -155,6 +171,41 @@ func TestAPIKeySources(t *testing.T) {
 	}
 	if _, err := loaded.APIKey("dsh"); err == nil {
 		t.Fatal("accepted two key sources")
+	}
+}
+
+func TestCopilotGitHubToken(t *testing.T) {
+	directory := t.TempDir()
+	t.Setenv("CF_TEST_GITHUB", "ghp_classic")
+	write(t, directory, "agents:\n  copilot: {api_key_env: CF_TEST_GITHUB}\n", 0o644)
+	loaded, err := Load(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loaded.APIKey("copilot"); err == nil || !strings.Contains(err.Error(), "fine-grained") {
+		t.Fatalf("classic token: %v", err)
+	}
+	if _, err := loaded.APIKeys(); err == nil {
+		t.Fatal("APIKeys took a classic token")
+	}
+	t.Setenv("CF_TEST_GITHUB", "github_pat_fine")
+	if key, err := loaded.APIKey("copilot"); err != nil || key != "github_pat_fine" {
+		t.Fatalf("fine-grained: %q, %v", key, err)
+	}
+	if !IsGitHubToken("copilot", loaded.Agent("copilot").Endpoint()) || IsGitHubToken("opencode", Endpoint{}) {
+		t.Fatal("IsGitHubToken")
+	}
+	// A key for a provider is that provider's, whatever it looks like.
+	t.Setenv("CF_TEST_GITHUB", "ghp_not_github")
+	write(t, directory, "agents:\n  copilot: {provider: openai, api_key_env: CF_TEST_GITHUB}\n", 0o644)
+	if loaded, err = Load(directory); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := loaded.APIKey("copilot"); err != nil || key != "ghp_not_github" {
+		t.Fatalf("provider key: %q, %v", key, err)
+	}
+	if IsGitHubToken("copilot", loaded.Agent("copilot").Endpoint()) {
+		t.Fatal("a provider's key is not a GitHub token")
 	}
 }
 

@@ -229,6 +229,13 @@ func (w Worker) downloadedAgentBinds(ctx context.Context) ([]Bind, error) {
 // outside it (Claude Code, Antigravity), as `codeflower pull` and the app's
 // page do, so a later start needs no internet for them.
 func PullAgents(ctx context.Context, engine EngineStatus, image string, out io.Writer) error {
+	pins, err := ImageAgentPins(ctx, engine, image)
+	if err != nil {
+		return err
+	}
+	if pins.Store {
+		return pullStoreAgents(ctx, engine, image, pins, out)
+	}
 	var problems []error
 	version, err := ImageClaudeVersion(ctx, engine, image)
 	if err != nil {

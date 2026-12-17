@@ -1,0 +1,60 @@
+{
+  "id": "copilot",
+  "name": "Copilot",
+  "description": "GitHub Copilot: Claude, GPT and Gemini models with a Copilot plan. Sign in with GitHub, or use a provider's API key or a model on the cluster.",
+  "color": "pink",
+  "icon": {
+    "file": "icon.svg",
+    "mono": true
+  },
+  "order": 60,
+  "launch": ".bin/copilot",
+  "home": {
+    "variable": "COPILOT_HOME",
+    "path": "harness/copilot"
+  },
+  "env": {
+    "COPILOT_AUTO_UPDATE": "false"
+  },
+  "credentialVariables": [
+    "COPILOT_GITHUB_TOKEN",
+    "COPILOT_PROVIDER_API_KEY",
+    "COPILOT_PROVIDER_API_KEY_COMMAND",
+    "COPILOT_PROVIDER_BEARER_TOKEN",
+    "COPILOT_PROVIDER_BASE_URL",
+    "COPILOT_PROVIDERS_CONFIG"
+  ],
+  "providerHosts": [
+    "github.com",
+    "api.github.com",
+    "api.githubcopilot.com",
+    "api.individual.githubcopilot.com",
+    "api.business.githubcopilot.com",
+    "api.enterprise.githubcopilot.com",
+    "copilot-proxy.githubusercontent.com",
+    "api.openai.com",
+    "api.anthropic.com",
+    "openrouter.ai"
+  ],
+  "keyProxy": {
+    "providers": {
+      "openai": "https://api.openai.com/v1",
+      "anthropic": "https://api.anthropic.com",
+      "openrouter": "https://openrouter.ai/api/v1"
+    }
+  },
+  "endpoint": {
+    "baseURL": true,
+    "provider": true
+  },
+  "files": {
+    "settings.json": {
+      "remoteExport": false,
+      "storeTokenPlaintext": true
+    }
+  },
+  "telemetry": true,
+  "goal": {
+    "maxLength": 4000
+  }
+}

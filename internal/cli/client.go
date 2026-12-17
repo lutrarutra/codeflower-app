@@ -80,6 +80,7 @@ call the quit off. Sandboxes running elsewhere keep running.`,
 				loaded = &config.Config{}
 			}
 			sandbox.SetImageDir(loaded.ImageDirectory())
+			sandbox.SetAgentSettings(loaded.AgentsDirectory(), loaded.InstallAgents)
 			if loaded.Client.ConnectOnly {
 				connectOnly = true
 			}
