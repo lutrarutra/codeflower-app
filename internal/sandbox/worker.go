@@ -74,6 +74,11 @@ const APIKeysVariable = "CODEFLOWER_API_KEYS"
 // a JSON list of ids.
 const TelemetryVariable = "CODEFLOWER_AGENT_TELEMETRY"
 
+// ChatMessagesVariable is "off" when the config turns chat messages off
+// (chat_messages: false): the bridge's codeflower-chat who and send, and its
+// notes when two chats edit the same file.
+const ChatMessagesVariable = "CODEFLOWER_CHAT_MESSAGES"
+
 // EndpointsVariable carries where the config's keys are for, as JSON by agent
 // (config.Endpoint), for the agents of many providers or with an endpoint of
 // the user's own; the bridge removes it from its environment.
@@ -135,6 +140,8 @@ type Worker struct {
 	// Telemetry are the agents whose telemetry the config allows: the bridge
 	// turns it off for the others (TelemetryVariable).
 	Telemetry []string
+	// NoChatMessages turns chat messages off (ChatMessagesVariable).
+	NoChatMessages bool
 	// Images, when set, lets codeflower-sketch generate icons: the key is
 	// given in a private file for the worker's lifetime.
 	Images *config.ImageGeneration
@@ -414,6 +421,9 @@ func (w Worker) Run(ctx context.Context, ready func(Connection)) (int, error) {
 	if len(w.Telemetry) > 0 {
 		data, _ := json.Marshal(w.Telemetry)
 		values[TelemetryVariable] = string(data)
+	}
+	if w.NoChatMessages {
+		values[ChatMessagesVariable] = "off"
 	}
 	if len(keyRoutes) > 0 {
 		keyProxyEnvironment(values, keyRoutes, keyListen)

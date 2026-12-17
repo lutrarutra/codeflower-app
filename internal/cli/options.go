@@ -299,6 +299,8 @@ type preparedSandbox struct {
 	endpoints map[string]config.Endpoint
 	// telemetry are the agents whose telemetry the config allows.
 	telemetry []string
+	// noChatMessages: the config turns chat messages off.
+	noChatMessages bool
 	// projectKeys are the agents whose key comes from the project's settings.
 	projectKeys map[string]bool
 	// images is the image model from the config, if any.
@@ -475,7 +477,7 @@ func (options sandboxOptions) prepareWith(ctx context.Context, engine sandbox.En
 	if !options.engineArgs.IsZero() {
 		fmt.Fprintf(os.Stderr, "  engine   %s\n", options.engineArgs)
 	}
-	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: agentConfig.KeysInSandbox(), endpoints: agentConfig.Endpoints(), telemetry: agentConfig.Telemetry(), projectKeys: agentConfig.ProjectKeys(),
+	return preparedSandbox{engine: engine, image: image, state: state, env: env, workspace: workspace, binds: binds, isolation: isolation, apiKeys: apiKeys, keysInSandbox: agentConfig.KeysInSandbox(), endpoints: agentConfig.Endpoints(), telemetry: agentConfig.Telemetry(), noChatMessages: agentConfig.ChatMessagesOff(), projectKeys: agentConfig.ProjectKeys(),
 		images: images, mcpServers: mcpServers, plugins: plugins, resources: options.resources,
 		variables: options.envValues, engineArgs: options.engineArgs, jobs: jobSettings}, nil
 }
@@ -515,6 +517,7 @@ func (p preparedSandbox) worker(agent string) sandbox.Worker {
 		ProjectKeys:       p.projectKeys,
 		Endpoints:         p.endpoints,
 		Telemetry:         p.telemetry,
+		NoChatMessages:    p.noChatMessages,
 		Images:            p.images,
 		MCPServers:        p.mcpServers,
 		Plugins:           p.plugins,

@@ -182,6 +182,11 @@ type Config struct {
 	// IsolateNetwork: start the command line's sandboxes as with
 	// --isolate-network.
 	IsolateNetwork *bool `yaml:"isolate_network"`
+	// ChatMessages: whether the chats of a sandbox see what the others do
+	// (codeflower-chat who), message each other (codeflower-chat send), and
+	// hear when another chat edited a file they edit (default true). False
+	// turns all of it off in the sandboxes started from now on.
+	ChatMessages *bool `yaml:"chat_messages"`
 	// ProjectsDir: the folder of projects started by name, when --projects-dir
 	// is not given (default ~/codeflower/projects). ~ and $VARIABLES are
 	// expanded in it, EnvDir and WorkspaceDir, and relative paths are in the config directory.
@@ -440,6 +445,11 @@ func (c *Config) Endpoints() map[string]Endpoint {
 		}
 	}
 	return endpoints
+}
+
+// ChatMessagesOff says whether the config turns chat messages off (chat_messages: false).
+func (c *Config) ChatMessagesOff() bool {
+	return c != nil && c.ChatMessages != nil && !*c.ChatMessages
 }
 
 // Telemetry are the agents whose telemetry the config allows, sorted.

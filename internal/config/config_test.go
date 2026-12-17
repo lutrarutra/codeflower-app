@@ -513,3 +513,26 @@ func TestAProjectsAgentsAreCheckedAsTheConfigsAre(t *testing.T) {
 		t.Fatalf("unset variable: %v", err)
 	}
 }
+
+func TestChatMessagesOnUnlessTurnedOff(t *testing.T) {
+	directory := t.TempDir()
+	write(t, directory, "engine: docker\n", 0o644)
+	loaded, err := Load(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ChatMessagesOff() {
+		t.Fatal("chat messages are on by default")
+	}
+	write(t, directory, "chat_messages: false\n", 0o644)
+	if loaded, err = Load(directory); err != nil || !loaded.ChatMessagesOff() {
+		t.Fatalf("chat_messages: false: %v, %v", loaded.ChatMessagesOff(), err)
+	}
+	write(t, directory, "chat_messages: true\n", 0o644)
+	if loaded, err = Load(directory); err != nil || loaded.ChatMessagesOff() {
+		t.Fatalf("chat_messages: true: %v", err)
+	}
+	if (*Config)(nil).ChatMessagesOff() {
+		t.Fatal("nil config")
+	}
+}
