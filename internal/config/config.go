@@ -657,7 +657,9 @@ func resolveKey(path, directory, section, inline, variable, file string) (string
 	case variable != "":
 		key := strings.TrimSpace(os.Getenv(variable))
 		if key == "" {
-			return "", fmt.Errorf("%s: %s.api_key_env names %s, which is not set", path, section, variable)
+			return "", fmt.Errorf("%s: %s.api_key_env names %s, which is not set in the environment codeflower runs in: "+
+				"set it there (export %s=… in your shell, its startup file or the job's script), "+
+				"or keep the key in a private file and name it with %s.api_key_file instead", path, section, variable, variable, section)
 		}
 		return key, nil
 	case file != "":

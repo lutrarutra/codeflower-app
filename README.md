@@ -499,7 +499,8 @@ subscription, a token from `claude setup-token` as Claude Code's key (`sk-ant-oa
 best: it is stored in the project too, but it is one long-lived token without a refresh token. A
 sign-in already in the project takes the place of a key you set later: remove
 `harness/claude/.credentials.json` (Codex: `harness/codex/auth.json`, Antigravity:
-`home/.gemini/antigravity-cli/antigravity-oauth-token`, Copilot: `harness/copilot/config.json`) to use
+`home/.gemini/antigravity-cli/antigravity-oauth-token-unified` or, before 1.5.31, `antigravity-oauth-token`,
+Copilot: `harness/copilot/config.json`) to use
 the key.
 
 ## Prompt injection
