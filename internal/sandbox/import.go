@@ -204,6 +204,10 @@ func ImportProject(ctx context.Context, archive io.Reader, options ImportOptions
 	}
 	manifest := unpacked.Manifest
 	result.Manifest = manifest
+	if unpacked.SnapshotLeftOut {
+		result.Warnings = append(result.Warnings, "The archive's environment is not unpacked on Windows, where its links "+
+			"would not work in the sandbox: it is rebuilt from its recipe instead.")
+	}
 	var portable PortableSettings
 	if err := yaml.Unmarshal(unpacked.Settings, &portable); err != nil {
 		return result, fmt.Errorf("the archive's settings: %w", err)

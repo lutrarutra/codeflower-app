@@ -154,13 +154,15 @@ func AgentFolder(id, version string) string {
 // AgentInstalled says whether a version of an agent is installed. A Claude
 // Code folder the app downloaded before the image installed agents is taken
 // over as the image's installer would: the SDK's link to the runtime's
-// modules, then VERSION.
+// modules, then VERSION. Not on Windows, where Go writes the link's "/" as
+// "\" and the sandbox could not follow it: there the installer, which runs in
+// the sandbox's image, takes it over when it installs the agent.
 func AgentInstalled(id, version string) bool {
 	folder := AgentFolder(id, version)
 	if _, err := os.Stat(filepath.Join(folder, agentVersionFile)); err == nil {
 		return true
 	}
-	return id == claudeAgent && adoptClaude(folder, version)
+	return id == claudeAgent && runtime.GOOS != "windows" && adoptClaude(folder, version)
 }
 
 // runtimeModules is the image's node_modules, as the sandbox sees it.

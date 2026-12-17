@@ -393,6 +393,13 @@ func TestAgentInstalledTakesOverTheAppsOldClaudeFolders(t *testing.T) {
 		t.Fatal("installed without its program")
 	}
 	os.WriteFile(filepath.Join(folder, "claude"), []byte("#!/bin/sh\n"), 0o755)
+	if runtime.GOOS == "windows" {
+		// Its link would not work in the sandbox: the installer takes it over.
+		if AgentInstalled("claude", "0.3.1") {
+			t.Fatal("taken over on Windows")
+		}
+		return
+	}
 	if !AgentInstalled("claude", "0.3.1") {
 		t.Fatal("the old layout was not taken over")
 	}

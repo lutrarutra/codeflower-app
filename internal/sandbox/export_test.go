@@ -355,7 +355,18 @@ func TestExportImportRoundTrip(t *testing.T) {
 	}
 }
 
+// unpackSnapshot sets whether the reader unpacks the archive's installed
+// environment, as on Linux and macOS (true) or on Windows (false).
+func unpackSnapshot(t *testing.T, unpack bool) {
+	previous := skipSnapshot
+	skipSnapshot = !unpack
+	t.Cleanup(func() { skipSnapshot = previous })
+}
+
 func TestImportKeepsSnapshotLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows leaves the snapshot out (TestImportRebuildsWhereTheSnapshotsLinksWouldNotWork)")
+	}
 	noEngines(t)
 	project := exportFixture(t)
 	archive, _ := exportArchive(t, project, ExportOptions{Env: true})
@@ -378,8 +389,83 @@ func TestImportKeepsSnapshotLinks(t *testing.T) {
 	}
 }
 
+func TestImportRebuildsWhereTheSnapshotsLinksWouldNotWork(t *testing.T) {
+	noEngines(t)
+	unpackSnapshot(t, false)
+	project := exportFixture(t)
+	archive, _ := exportArchive(t, project, ExportOptions{Env: true})
+	target := filepath.Join(t.TempDir(), "study42")
+	result, err := ImportProject(context.Background(), bytes.NewReader(archive), ImportOptions{Target: target}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(result.Project.State, "env", "venv", "six-copy.py")) {
+		t.Error("the snapshot was unpacked")
+	}
+	if !exists(filepath.Join(result.Project.State, "env", "exports")) {
+		t.Error("the recipe is missing")
+	}
+	if result.Environment == ImportedSnapshot {
+		t.Errorf("environment = %q, want it rebuilt or not restored", result.Environment)
+	}
+	if !strings.Contains(strings.Join(result.Warnings, "\n"), "not unpacked on Windows") {
+		t.Errorf("warnings = %q", result.Warnings)
+	}
+
+	// A left-out file is still checked against its checksum.
+	damaged := rewriteEntry(t, archive, "project/env/venv/lib/python3.14/site-packages/six.py", "sax")
+	if _, err := ImportProject(context.Background(), bytes.NewReader(damaged), ImportOptions{Target: filepath.Join(t.TempDir(), "p")}, nil); err == nil ||
+		!strings.Contains(err.Error(), "checksum") {
+		t.Errorf("damaged snapshot: %v", err)
+	}
+}
+
+// rewriteEntry is archive with the file name's content replaced, its checksum not.
+func rewriteEntry(t *testing.T, archive []byte, name, content string) []byte {
+	t.Helper()
+	decompressed, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := tar.NewReader(decompressed)
+	var buffer bytes.Buffer
+	compressed := gzip.NewWriter(&buffer)
+	writer := tar.NewWriter(compressed)
+	found := false
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == name {
+			data, found = []byte(content), true
+			header.Size = int64(len(data))
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !found {
+		t.Fatalf("the archive has no %s", name)
+	}
+	writer.Close()
+	compressed.Close()
+	return buffer.Bytes()
+}
+
 func TestImportIntoEnvAndWorkspaceFolders(t *testing.T) {
 	noEngines(t)
+	unpackSnapshot(t, true)
 	project := exportFixture(t)
 	archive, _ := exportArchive(t, project, ExportOptions{Env: true})
 	root := t.TempDir()

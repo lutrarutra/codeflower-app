@@ -15,6 +15,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -258,6 +260,26 @@ type exportUnpacked struct {
 	Settings []byte
 	// Allowlist is nil when the archive has none.
 	Allowlist []byte
+	// SnapshotLeftOut: the archive's installed environment was checked but
+	// not unpacked, as on Windows (skipSnapshot).
+	SnapshotLeftOut bool
+}
+
+// skipSnapshot says whether the reader leaves out the archive's installed
+// environment (--with-env). On Windows its links would point to \opt\…,
+// which does not exist in the sandbox (Go writes a link's "/" as "\"), and
+// making links may need privileges the user lacks: the import rebuilds the
+// environment from its recipe instead.
+var skipSnapshot = runtime.GOOS == "windows"
+
+// inSnapshot says whether an entry is in one of env/'s snapshot folders.
+func inSnapshot(relative string) bool {
+	rest, ok := strings.CutPrefix(relative, exportProjectPrefix+"env/")
+	if !ok {
+		return false
+	}
+	first, _, _ := strings.Cut(rest, "/")
+	return slices.Contains(envSnapshotFolders, first)
 }
 
 // unpackExport unpacks an export into the empty folder staging: its
@@ -340,10 +362,26 @@ func unpackExport(ctx context.Context, archive io.Reader, staging string, m *met
 			return unpacked, err
 		}
 		target := filepath.Join(staging, filepath.FromSlash(relative))
+		mode := os.FileMode(header.Mode).Perm()
+		if skipSnapshot && inSnapshot(relative) {
+			// Checked against its checksum, but not written.
+			unpacked.SnapshotLeftOut = true
+			if header.Typeflag == tar.TypeReg {
+				hash := sha256.New()
+				read, err := io.Copy(io.MultiWriter(hash, meterWriter{m}), reader)
+				if err != nil {
+					return unpacked, err
+				}
+				if read != header.Size {
+					return unpacked, fmt.Errorf("the archive is damaged: %s is short", header.Name)
+				}
+				hashes[name] = hex.EncodeToString(hash.Sum(nil))
+			}
+			continue
+		}
 		if err := safeParents(staging, relative); err != nil {
 			return unpacked, err
 		}
-		mode := os.FileMode(header.Mode).Perm()
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err := os.Mkdir(target, mode|0o700); err != nil && !errors.Is(err, fs.ErrExist) {
