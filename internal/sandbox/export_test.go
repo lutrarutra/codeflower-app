@@ -535,6 +535,8 @@ func craftedArchive(t *testing.T, entries []*tar.Header, contents map[string]str
 
 func TestImportRefusesUnsafeArchives(t *testing.T) {
 	noEngines(t)
+	// The reader's checks, as where it unpacks the installed environment.
+	unpackSnapshot(t, true)
 	for _, test := range []struct {
 		name    string
 		entries []*tar.Header
